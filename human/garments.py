@@ -204,7 +204,7 @@ def build_garments(body, rig):
         ztop = 1.262 + 0.012 * math.exp(-((abs(x) - 0.068) / 0.035) ** 2) - 0.034 * math.exp(-(x / 0.024) ** 2)
         ztop = ztop * fr + 1.245 * (1 - fr)
         return max(1.085 - z, z - ztop)
-    out["top"], top_v = shell(bd, "CropTop", top_ok, 0.006, 0.0025, mats["top"], smooth=10, fcut=top_f, tent=25)
+    out["top"], top_v = shell(bd, "CropTop", top_ok, 0.006, 0.0025, mats["top"], smooth=10, fcut=top_f, tent=60)
     # --- cropped zip jacket: torso + sleeves, open front, stand collar
     def jacket_ok(fi):
         x, y, z = fc[fi]
@@ -240,7 +240,7 @@ def build_garments(body, rig):
     jk_safe = {v for v in jk_v if co[v][2] > W(1.12) and co[v][2] < W(1.38) and not (co[v][1] < 0 and abs(co[v][0]) < W(0.11))}
     hide |= _interior(bd, jk_safe, 2)
     zs = co[:, 2]
-    hide |= {i for i in range(len(co)) if bd.is_body[i] and W(0.80) < zs[i] < W(0.935) and abs(co[i][0]) < W(0.2) and bd.wsum(i, ARM_BONES) < 0.1}
+    hide |= {i for i in range(len(co)) if bd.is_body[i] and W(0.80) < zs[i] < W(0.918) and abs(co[i][0]) < W(0.2) and bd.wsum(i, ARM_BONES) < 0.1}
     hide |= {i for i in range(len(co)) if bd.is_body[i] and zs[i] < W(0.045)}
     g = body.vertex_groups["body"]
     g.remove(list(hide))
@@ -395,7 +395,7 @@ def skirt_from_helper(bd, mat):
     co = bd.co
     torso = np.array([bd.is_body[i] and bd.wsum(i, ARM_BONES) < 0.05 for i in range(len(co))])
     P = co[torso]
-    waist, hem = W(0.955), W(0.625)
+    waist, hem = W(0.940), W(0.665)
     cy = float(np.mean(P[(P[:, 2] > hem) & (P[:, 2] < waist)][:, 1]))
     NA, NZ, PLEATS = 200, 16, 20
     ang = np.arctan2(P[:, 1] - cy, P[:, 0]); rad = np.hypot(P[:, 0], P[:, 1] - cy)
@@ -518,7 +518,7 @@ def sneakers(bd):
             y = y0 + (y1 - y0) * k / NS
             band = np.abs(P[:, 1] - y) < W(0.015)
             Q = P[band] if band.sum() > 3 else P[np.argsort(np.abs(P[:, 1] - y))[:8]]
-            prm.append(((Q[:, 0].min() + Q[:, 0].max()) / 2, (Q[:, 0].max() - Q[:, 0].min()) / 2 + W(0.009), Q[:, 2].max() + W(0.010)))
+            prm.append(((Q[:, 0].min() + Q[:, 0].max()) / 2, (Q[:, 0].max() - Q[:, 0].min()) / 2 + W(0.005), Q[:, 2].max() + W(0.007)))
         prm = np.array(prm)
         from scipy.ndimage import uniform_filter1d
         prm = uniform_filter1d(prm, 7, axis=0, mode="nearest")
@@ -527,7 +527,7 @@ def sneakers(bd):
             return math.sqrt(max(0.0, 1 - (1 - max(0.0, e)) ** 2))
         def spring(t):  # toe spring (front lifts)
             return W(0.012) * max(0.0, (0.25 - t) / 0.25) ** 2
-        SOLE_H = W(0.024)
+        SOLE_H = W(0.021)
         def wfx(k):
             return wts_at(prm[k][0], y0 + (y1 - y0) * k / NS, W(0.03))
         def wts_at(x, y, z):
@@ -557,14 +557,14 @@ def sneakers(bd):
             hw2 = (hw + W(0.002)) * (0.25 + 0.75 * endr(t))
             base = spring(t) + SOLE_H * 0.7
             # height above sole: low toe box -> instep -> collar
-            h = W(0.042) + W(0.058) * min(1.0, max(0.0, (t - 0.06) / 0.46)) ** 0.9
+            h = W(0.030) + W(0.052) * min(1.0, max(0.0, (t - 0.10) / 0.45)) ** 1.1
             h = max(h, top - base + W(0.006)) if t < 0.62 else h
             h *= (0.45 + 0.55 * endr(t))
             for j in range(NA):
                 a_ = 2 * math.pi * j / NA
                 cx, cz = math.cos(a_), math.sin(a_)
                 if cz >= 0:   # dome
-                    ex = math.copysign(abs(cx) ** 0.6, cx); z = base + h * (cz ** 0.8)
+                    ex = math.copysign(abs(cx) ** 0.45, cx); z = base + h * (cz ** 0.55)
                 else:         # flat bottom tucked into the sole
                     ex = math.copysign(abs(cx) ** 0.2, cx); z = base + cz * W(0.004)
                 verts.append((xc + ex * hw2, y, z)); wts.append(wts_at(xc, y, W(0.03)))

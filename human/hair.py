@@ -220,14 +220,24 @@ def hair_material():
 
 
 def _scalp_paint(body, scalp, bm):
-    """Hair-coloured scalp under the strands (no bare shiny skin at the part)."""
+    """Hair-coloured scalp under the strands (no bare shiny skin at the part). The scalp faces come from the
+    evaluated (subdivided, masked) mesh, so map them back to original vertices by position."""
+    from scipy.spatial import cKDTree
     me = body.data
     a = me.attributes.get("m_scalp") or me.attributes.new("m_scalp", "FLOAT", "POINT")
+    mods = [m for m in body.modifiers if m.type in ("SUBSURF", "MASK") and m.show_viewport]
+    for m in mods: m.show_viewport = False
+    dg = bpy.context.evaluated_depsgraph_get(); dg.update()
+    ev = body.evaluated_get(dg); em = ev.to_mesh()
+    P = np.array([tuple(body.matrix_world @ v.co) for v in em.vertices]); ev.to_mesh_clear()
+    for m in mods: m.show_viewport = True
     vals = np.zeros(len(me.vertices), np.float32)
-    for fa in scalp:
-        for v in fa.verts:
-            if v.index < len(vals):
-                vals[v.index] = 1.0
+    if len(P) == len(vals) and scalp:
+        C = np.array([tuple(f.calc_center_median()) for f in scalp])
+        d, _ = cKDTree(C).query(P)
+        vals = np.clip(1.0 - (d - 0.006) / 0.008, 0, 1).astype(np.float32)
+    else:
+        print("scalp paint skipped: vertex count mismatch", len(P), len(vals))
     a.data.foreach_set("value", vals)
     for mat in me.materials:
         if mat is None or not mat.use_nodes:

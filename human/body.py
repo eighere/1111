@@ -86,12 +86,12 @@ TDIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vendor", "mpfb"
 
 # face: soft oval V-line, slim cheekbones, large soft eyes with aegyo-sal, small straight nose, full lips, gentle smile
 FACE_TARGETS = {
-    "head/head-oval": 0.35, "head/head-scale-horiz-decr": 0.12, "head/head-fat-decr": 0.25, "head/head-round": 0.15,
+    "head/head-oval": 0.35, "head/head-scale-horiz-decr": 0.12, "head/head-fat-decr": 0.25, "head/head-round": 0.0,
     "head/head-scale-vert-decr": 0.12,
-    "chin/chin-width-decr": 0.6, "chin/chin-triangle": 0.35, "chin/chin-prominent-incr": 0.15,
+    "chin/chin-width-decr": 0.75, "head/head-invertedtriangular": 0.25, "mouth/mouth-scale-depth-decr": 0.15, "chin/chin-triangle": 0.35, "chin/chin-prominent-incr": 0.15,
     "chin/chin-bones-decr": 0.35, "chin/chin-height-decr": 0.25,
-    "cheek/l-cheek-bones-decr": 0.35, "cheek/r-cheek-bones-decr": 0.35, "cheek/l-cheek-inner-incr": 0.2,
-    "cheek/r-cheek-inner-incr": 0.2,
+    "cheek/l-cheek-bones-decr": 0.35, "cheek/r-cheek-bones-decr": 0.35, "cheek/l-cheek-inner-incr": 0.0,
+    "cheek/r-cheek-inner-incr": 0.0,
     "eyes/l-eye-scale-incr": 0.8, "eyes/r-eye-scale-incr": 0.8, "eyes/l-eye-height2-incr": 0.15,
     "eyes/r-eye-height2-incr": 0.15, "eyes/l-eye-corner2-down": 0.25, "eyes/r-eye-corner2-down": 0.25,
     "eyes/l-eye-bag-height-incr": 0.55, "eyes/r-eye-bag-height-incr": 0.55, "eyes/l-eye-bag-incr": 0.25,
@@ -102,7 +102,7 @@ FACE_TARGETS = {
     "nose/nose-point-width-decr": 0.45, "nose/nose-hump-decr": 0.3, "nose/nose-point-up": 0.2,
     "nose/nose-scale-vert-decr": 0.25, "nose/nose-width1-decr": 0.2, "nose/nose-trans-up": 0.12,
     "mouth/mouth-upperlip-volume-incr": 0.55, "mouth/mouth-lowerlip-volume-incr": 0.45,
-    "mouth/mouth-cupidsbow-incr": 0.45, "mouth/mouth-scale-horiz-decr": 0.25, "mouth/mouth-angles-up": 0.45,
+    "mouth/mouth-cupidsbow-incr": 0.45, "mouth/mouth-scale-horiz-decr": 0.05, "mouth/mouth-angles-up": 0.45,
     "mouth/mouth-trans-up": 0.28, "mouth/mouth-upperlip-height-incr": 0.25,
     "expression/units/asian/mouth-corner-puller": 0.18, "expression/units/asian/mouth-compression": 0.25,
     "expression/units/asian/eye-left-slit": 0.25, "expression/units/asian/eye-right-slit": 0.25,
@@ -128,6 +128,8 @@ def apply_targets(body, table):
         table = dict(table); table.update(json.load(open(ovr)))
         table = {k: v for k, v in table.items() if v}
     for rel, w in table.items():
+        if not w:
+            continue
         p = os.path.join(TDIR, rel + ".target.gz")
         if not os.path.exists(p):
             print("missing target", rel); continue

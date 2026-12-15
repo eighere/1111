@@ -172,7 +172,7 @@ def makeup_skin(mat):
     nt = mat.node_tree; b = nt.nodes["Principled BSDF"]
     try: b.subsurface_method = "RANDOM_WALK_SKIN"
     except Exception: b.subsurface_method = "RANDOM_WALK"
-    b.inputs["Subsurface Weight"].default_value = 0.55
+    b.inputs["Subsurface Weight"].default_value = 0.35
     b.inputs["Subsurface Radius"].default_value = (1.0, 0.35, 0.2)
     b.inputs["Subsurface Scale"].default_value = 0.0045
     def attr(n):
@@ -189,8 +189,8 @@ def makeup_skin(mat):
         nt.links.new(mask, mm.inputs[0]); nt.links.new(mm.outputs[0], mx.inputs["Factor"])
         nt.links.new(src, mx.inputs[6]); mx.inputs[7].default_value = srgb(*rgb)
         return mx.outputs[2]
-    col = layer(col, attr("m_nose"), (214, 140, 130), 0.30)
-    col = layer(col, attr("m_blush"), (236, 150, 150), 0.38)
+    col = layer(col, attr("m_nose"), (214, 132, 122), 0.42)
+    col = layer(col, attr("m_blush"), (232, 138, 138), 0.45)
     col = layer(col, attr("m_shadow"), (176, 118, 100), 0.42)
     col = layer(col, attr("m_liner"), (48, 30, 24), 0.85)
     col = layer(col, attr("m_lip"), (218, 96, 100), 0.90)
@@ -461,6 +461,10 @@ def build_brows(hd, seed=9):
     NP = 5
     for s in ("R", "L"):
         U, _ = _interp_lm(hd, BROW_UP[s], 60); Lo, _ = _interp_lm(hd, BROW_LO[s], 60)
+        # Korean straight brow: flatten the arch halfway toward the inner->outer chord, slightly lower the tail
+        for B_ in (U, Lo):
+            lin = np.linspace(0, 1, len(B_))[:, None] * (B_[-1] - B_[0]) + B_[0]
+            B_[:, 1] = 0.5 * B_[:, 1] + 0.5 * lin[:, 1]
         inner3 = hd.lm3(BROW_UP[s][0])[0]; outer3 = hd.lm3(BROW_UP[s][-1])[0]
         if inner3 is None or outer3 is None: continue
         along = (outer3 - inner3).normalized()
@@ -479,7 +483,7 @@ def build_brows(hd, seed=9):
             L = 0.0055 + 0.002 * rng.random()
             pts = [tuple(root + nrm * 0.0002 + d * L * (i / (NP - 1)) + nrm * 0.0006 * math.sin(math.pi * i / (NP - 1))) for i in range(NP)]
             strands.append(np.array(pts))
-    return _hair_obj("Brows", strands, 0.00004, 0.00001, hair_mat("BrowMat", 0.9, 0.25, 0.45), hd)
+    return _hair_obj("Brows", strands, 0.00004, 0.00001, hair_mat("BrowMat", 0.78, 0.3, 0.45), hd)
 
 
 def build_face_detail(scene, body, rig, parts, render_lm, head_cam):
