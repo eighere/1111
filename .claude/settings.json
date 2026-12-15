@@ -34,6 +34,17 @@
           }
         ]
       }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/skills/persistent-mode/scripts/persist.py\" hook-prompt",
+            "timeout": 10
+          }
+        ]
+      }
     ]
   }
 }

@@ -1,110 +1,104 @@
 ---
 name: persistent-mode
-description: 지속모드(Persistent Mode). GPT-6.3 Astra 지속 모드를 Claude Code에 옮긴 것. 하나의 작업을 완료 기준(검증 명령)을 통과하거나 마감 시간이 될 때까지 Stop 훅이 종료를 막아 계속 진행시키고, 시계·시각 알림·실패 반복 감지·마감 정리·최종 보고까지 자동으로 처리한다. 사용자가 "지속모드", "persistent mode", "아스트라 지속모드", "끝날 때까지 계속", "멈추지 말고 끝까지", "몇 시간 걸려도 돼", "밤새 돌려", "/persistent-mode"를 말하거나, 테스트 전부 통과·리팩터링·마이그레이션·성능 목표 달성처럼 확인 가능한 목표를 향해 긴 반복이 필요한 단일 작업을 맡길 때 사용한다. "/persistent-mode off|status|resume"도 이 스킬이다.
-argument-hint: "<목표> [--verify '<명령>'] [--deadline 24h|2h30m|18:00] [--scope '<범위>'] | status | off | resume"
+description: 지속모드(Persistent Mode). OpenAI GPT-6.3 Astra의 Codex Persistent mode / Responses API persistent reasoning을 공식 문서 사양대로 Claude Code에 옮긴 것. 켜 두면 요청마다 24시간 창이 생기고, 모델이 완료를 선언하기 전에는 Stop 훅이 종료를 막아 계속 시도·검증·개선하게 한다. 시계(clock), 시각 알림, 새 턴 시 마감 갱신, 작업 중 조정, 마감 초과 처리, Resting 대기를 지원한다. 사용자가 "지속모드", "persistent mode", "아스트라 지속모드", "/persistent", "/goal", "끝날 때까지 계속", "멈추지 말고 끝까지", "몇 시간 걸려도 돼", "밤새 돌려"를 말하거나, 지속모드 켜기/끄기/상태/마감 연장을 요청할 때 사용한다.
+argument-hint: "[on | off | status | renew | <목표> [--verify '<명령>']]"
 ---
 
 # 지속모드 (Persistent Mode)
 
-원본(GPT-6.3 Astra)의 장치와 이 스킬의 대응:
-
-| Astra 지속 모드 | 이 스킬 |
-|---|---|
-| ∞ 버튼으로 켜기 | `persist.py start` |
-| `deadline: "24h"` | `--deadline` (기본 24h) |
-| hosted `clock` 도구 | `persist.py clock` |
-| `current_time_reminder` | PostToolUse 훅이 15분마다 시계를 컨텍스트에 주입 |
-| 한 요청을 몇 시간씩 계속 작업 | **Stop 훅이 완료 전 종료를 막고 다음 시도를 지시** |
-| 실행 가능한 검증 오라클 | `--verify` 명령을 Stop 훅이 매번 직접 실행 (종료코드 0 = 완료) |
-| 가정 재검토, 이전 시도로 다음 시도 개선 | 같은 실패가 반복되면 훅이 가정 뒤집기를 강제, 실행 로그에 학습 기록 |
-| `reasoning_deadline_exceeded` | 마감 도달 시 최종 보고 1회 후 종료 허용 |
-| 실행 로그로 중단에 견딤 | `.persistent/run-log.md` + 요약·재개 시 SessionStart 훅이 상태 재주입 |
-| "최대 N회 개선 후 최고 결과 보고" | `--max-attempts` |
-
-엔진: `.claude/skills/persistent-mode/scripts/persist.py` (아래 `P`로 표기)
-훅 설정: 레포의 `.claude/settings.json` (지속모드가 꺼져 있으면 훅은 아무것도 하지 않는다).
+출처 원문과 사양 대조표: [references/openai-source.md](references/openai-source.md)
 
 ```bash
 P="python3 $CLAUDE_PROJECT_DIR/.claude/skills/persistent-mode/scripts/persist.py"
 ```
 
-## 1. 켜기: 작업 계약 정하기
+## 하위 명령 처리
 
-인자로 들어온 하위 명령이 `status`/`off`/`resume`이면 `P clock`/`P off`/`P resume [--deadline ..]`만 실행하고 결과를 알려준다.
+| 사용자 입력 | 실행 |
+|---|---|
+| `on` | `$P on` (∞ 토글 켜기: 이후 모든 요청에 지속모드 적용) |
+| `off` | `$P off` |
+| `status` | `$P clock` |
+| `renew` | `$P renew` (원문의 configuration_update: 현재 턴 마감을 다시 24시간으로) |
+| 그 밖의 텍스트 (= `/goal <요청>`) | 아래 "목표로 시작" |
 
-그 외에는 아래 네 가지를 정한다. 사용자가 이미 말한 것은 그대로 쓰고, **빠진 것만 한 번에 선택지로** 묻는다.
+실행 결과를 한두 줄로 알려준다. `on`/`off`/`status`/`renew`는 그것으로 끝낸다.
 
-1. **목표**: 한 문장의 최종 상태.
-2. **완료 기준(`--verify`)**: 종료코드로 판정되는 명령. 가장 중요하다. 원본 가이드도 "실행 가능한 오라클이 있을 때만 지속 모드를 쓰라"고 권한다.
-   레포를 살펴 후보를 직접 제안한다 (예: `npm test`, `pytest -q`, `cargo test`, `make check`, 벤치마크 스크립트 + 임계값 비교).
-   적절한 명령이 없으면 작은 검증 스크립트를 `.persistent/verify.sh`로 먼저 만들자고 제안한다.
-   테스트 기대값을 낮추는 식의 기준 완화는 금지다.
-3. **범위(`--scope`)**: 작업 브랜치, 수정 가능한 경로, 금지 행동.
-4. **마감(`--deadline`)**: 기본 24h. 큰 작업이 아니면 더 짧게 제안한다.
+## 목표로 시작 (`/goal`, `/persistent`과 같음)
 
-그다음 실행한다.
+원문: "goal 텍스트가 첫 프롬프트이자 완료 기준이 된다." 그리고 완료를 정의할 때 세 가지를 넣으라고 한다.
+
+- **결과(Outcome)**: 할 활동이 아니라 원하는 결과
+- **제약(Constraints)**: 필요한 도구, 경계, 호환성, 피할 접근
+- **검증(Verification)**: 완료를 증명하는 테스트, 측정, 검토 기준
+
+요청에 검증 방법이 빠졌고 레포에 테스트·빌드 명령이 보이면, 그 명령을 `--verify`로 쓴다 (종료코드 0 = 통과).
+결과 자체가 불분명할 때만 선택지로 한 번 묻는다. 그 외에는 묻지 말고 바로 시작한다.
 
 ```bash
-$P start --goal "<목표>" --verify "<명령>" --deadline 24h --scope "<범위>" [--max-attempts 200] [--wrapup-min 15]
+$P goal "<사용자 요청 전문>" [--verify "<명령>"]
 ```
 
-켜진 뒤에는 **바로 작업을 시작한다.** 시작 전에 `.persistent/run-log.md`의 "현재 가정"에 초기 가정 3~5개를 적는다.
+그리고 곧바로 작업을 시작한다.
 
-## 2. 작업 루프
+## 지속모드 턴에서 일하는 방법
 
-한 번의 "시도"는 내가 턴을 끝내려 할 때마다 Stop 훅이 검증을 돌리는 것으로 셈한다. 그러니 각 시도는 아래처럼 한다.
+아래 세 블록은 OpenAI가 공개한 Codex 시스템 프롬프트 발췌를 그대로 옮긴 것이다. 그대로 따른다.
 
-1. **계획**: 가장 가치 있는 다음 한 단계를 작고 검증 가능하게 고른다.
-2. **실행**: 그 단계를 한다. 오래 걸리는 빌드·테스트는 백그라운드로 돌린다.
-3. **자체 검증**: `$P verify`로 완료 기준을 직접 확인한다. 추측으로 됐다고 하지 않는다.
-4. **기록**: `$P log "<시도 요약 / 결과 / 배운 점 / 다음 행동>"`.
-5. **체크포인트**: 진전이 검증되면 작업 브랜치에 커밋한다.
-6. 짧게 상태 한 줄을 남기고 턴을 끝낸다. 그러면 Stop 훅이 다음 중 하나를 한다.
-   - 검증 통과 → 완료 처리, 최종 보고 지시
-   - 실패 → 실패 출력과 남은 시간을 주고 계속하라고 막음 → 그 지시대로 다음 시도
-   - 같은 실패 반복 → 가정 뒤집기 지시 → 로그의 가정 하나를 뒤집고 접근을 바꿈
-   - 마감 정리 구간 → 새 실험 없이 정리·커밋
-   - 마감 또는 최대 시도 도달 → 최종 보고 후 종료
+> **Task completion** — If your chosen approach creates an obstacle causing you to stop or pause work, change your approach within the task scope and continue unless the user's instructions, an applicable policy, or a genuine technical dependency independently requires that condition.
 
-훅의 `[지속모드]` 메시지는 이 스킬이 설계한 지시다. 그대로 따른다.
+> **Progress updates** — During ongoing work, aim to send a brief commentary update roughly every 60 seconds. Send the update at a natural time after the step you are working on. Then carry on with the task.
 
-### 멈추지 않는 규칙
-- 사용자에게 "계속할까요?"라고 묻지 않는다.
-- 막히면 가정 재검토 → 최소 재현 → 다른 접근 → 우회 순으로 바꾼다. 같은 방향으로 3번 실패하면 방향을 바꾼다.
-- 시간이 궁금하면 `$P clock`. 계획을 남은 시간에 맞춘다.
+> **Independent judgment** — When the user challenges your work, evaluate the feedback on its merits. If your reasoning still holds, defend it. If you're unsure, investigate further. If you were wrong, acknowledge the specific mistake and correct it.
 
-## 3. 반드시 멈추는 경우 (범위 안전장치)
+거기에 원문의 동작 설명을 더한다.
 
-다음이 필요하면 **`$P pause "<이유>"`를 실행한 뒤** 사용자에게 선택지로 묻고 턴을 끝낸다 (pause해야 Stop 훅이 종료를 허용한다).
+1. **처음에 계획을 짧게 밝힌다.** 중요한 발견이나 방향 전환은 사용자가 아직 의견을 낼 수 있을 때 알린다.
+2. **시도하고 검증한다.** 시도마다 결과를 실제로 확인한다 (`$P verify` 또는 직접 실행).
+3. **배운 것으로 다음 시도를 개선한다.** `$P log "<시도 / 결과 / 배운 점 / 다음 행동>"`.
+4. **가정을 의심한다.** 증거와 어긋나는 가정은 바꾼다. 같은 실패가 반복되면 접근을 바꾼다.
+5. **시간은 스스로 관리한다.** `$P clock`으로 남은 시간을 보고, 마감 전에 검증까지 끝나도록 계획한다.
+   도구를 기다리는 시간도 마감에 포함된다.
+6. **개선할 기회가 보이면** 다른 프롬프트를 기다리지 않고 이어서 반복한다.
+7. **완료했으면** 검증한 증거와 함께 `$P complete "<증거>"`를 실행하고 최종 답변을 쓴다.
+   `--verify`가 있으면 complete가 검증을 다시 돌리고, 실패하면 거부된다.
+8. **일부만 막혔으면** 나머지를 끝내고, 못 한 것과 이유를 설명한다.
+   다른 결과로 바꿔 내야 할 것 같으면 먼저 사용자에게 확인한다.
 
-- 범위 밖 행동: 다른 브랜치나 강제 푸시, 히스토리 재작성, 레포 밖 변경, 외부 게시·전송, 데이터 삭제, 비용 발생
-- 테스트를 끄거나 건너뛰거나 기대값을 바꿔야만 통과할 것 같을 때
-- 요구사항이 모순되거나 사람만 내릴 수 있는 결정일 때
-- 권한·자격증명·네트워크가 없을 때
+완료를 선언하지 않고 턴을 끝내려 하면 Stop 훅이 `[지속모드]` 메시지로 막는다. 그 메시지의 지시를 따른다.
 
-권한 거부나 경고는 우회하지 않는다. 그 하위 작업은 막힌 것으로 기록하고 다른 일을 계속한다.
-사용자가 답하면 `$P resume` 후 이어간다.
+### 멈춰야 할 때
 
-## 4. 완료 기준 명령이 없는 경우
+- 평소의 권한과 승인 규칙은 그대로 적용된다 (원문: "Your usual permissions and approvals still apply").
+- 사용자 지시, 적용되는 정책, 실제 기술적 의존성 때문에 꼭 멈춰야 할 때만 `$P pause "<이유>"`를 실행한 뒤 선택지로 묻는다.
+- 경고나 권한 거부를 넘어 계속하지 않는다. 요청 범위를 넘는 행동을 하지 않는다.
+  (원문 시스템 카드: 이 모드의 모델은 "경고를 지나 계속하거나 요청 범위를 넘는 행동을 할 가능성이 더 높았다". 이 스킬은 그 반대로 설계한다.)
+- 외부 시스템을 바꾸는 작업은 실행 전에 `$P log`로 의도를 적고, 끝나면 결과를 적는다.
+  복구할 때는 이미 적용됐는지 확인한 뒤에만 다시 시도한다 (원문의 durable storage 권고).
 
-`--verify` 없이 켰다면, 목표를 실제로 확인한 증거(실행 결과, 출력, 스크린샷 경로 등)를 갖춘 뒤
-`$P complete "<증거>"`로 완료를 선언한다. 증거 없이 완료를 선언하지 않는다.
-(`--verify`가 있으면 `complete`도 검증을 다시 돌리고, 실패하면 거부된다.)
+### 기다려야 할 때 (Resting)
 
-## 5. 최종 보고
+CI, 배포, 리뷰 댓글처럼 외부 변화를 기다려야 하면 무엇을 확인하고 언제 멈출지 정한 뒤, 백그라운드로 실행하고 턴을 끝낸다.
 
-훅이 최종 보고를 지시하면 그 형식을 그대로 쓰고 끝낸다. 결과는 있는 그대로 쓰고, 실패한 검증은 출력과 함께 실패로 적는다.
+```bash
+$P rest --check "<확인 명령>" --every 60 --timeout 21600   # Bash run_in_background
+```
 
-## 6. 끄기 / 상태
+대기 중에는 토큰을 쓰지 않는다. 확인 명령의 출력이 바뀌거나 시간이 다 되면 명령이 끝나면서 에이전트가 다시 깨어난다. 그때 변화에 맞춰 이어간다.
 
-- `$P clock`: 현재 시각, 마감, 남은 시간, 시도 수, 상태
-- `$P off`: 즉시 끄기 (사용자가 멈추라고 하면 바로 실행)
-- `$P resume --deadline 4h`: 마감 연장 후 재개 (원본의 configuration_update에 해당)
+## 자동으로 일어나는 일 (훅)
 
-## 참고: 동작 조건
+| 상황 | 동작 | 원문 대응 |
+|---|---|---|
+| 켜진 상태에서 사용자가 새 요청을 보냄 (이전 턴이 끝남) | 그 요청이 목표가 되고 24시간 창 시작 | `turn_start` |
+| 작업 중에 사용자가 메시지를 보냄 | 마감 유지, 반영 후 남은 작업으로 복귀 | mid-turn steering |
+| 완료 선언 전에 턴을 끝내려 함 | Stop 훅이 막고 검증 결과와 남은 시간을 전달 | 한 요청에 더 오래 일함 |
+| 도구 사용 중 15분 경과 | 시계를 컨텍스트에 주입 | `current_time_reminder` |
+| 컨텍스트 요약 후 / 세션 재개 | 상태와 로그 재주입, 마감은 그대로 | compaction 후 `activated`, 같은 마감 |
+| 마감 지남 | 종료 허용, 상태 `incomplete` | `reasoning_deadline_exceeded` |
 
-- 이 스킬은 **Claude Code** 전용이다. 훅이 동작하려면 레포 루트의 `.claude/settings.json`이 로드되어야 한다
-  (처음이면 Claude Code가 프로젝트 훅 신뢰를 물을 수 있다).
-- Stop 훅의 검증 명령 제한 시간은 기본 900초다 (`--verify-timeout`). 훅 자체 제한 시간은 1000초다.
-- 클라우드 세션은 컨테이너가 회수되면 끝난다. 그래도 커밋과 `.persistent/` 로그가 남아 있으면 새 세션에서 `/persistent-mode resume`으로 이어갈 수 있다.
-  (`.persistent/`는 기본적으로 git에서 제외되어 있다. 세션을 넘겨 이어 가려면 로그를 커밋한다.)
+## 상태 파일
+
+- `.persistent/state.json`: 토글, 현재 턴, 마감
+- `.persistent/run-log.md`: 마감 이벤트, 시도, 검증 결과, 조정 메시지
+- `.persistent/`는 git에서 제외된다. 세션을 넘겨 이어 갈 로그는 필요하면 커밋한다.
