@@ -181,7 +181,7 @@ def makeup_skin(mat):
         a = nt.nodes.new("ShaderNodeAttribute"); a.attribute_name = n
         if n != "m_lip":
             return a.outputs["Fac"]
-        mr = nt.nodes.new("ShaderNodeMapRange"); mr.inputs["From Min"].default_value = 0.22; mr.inputs["From Max"].default_value = 0.72
+        mr = nt.nodes.new("ShaderNodeMapRange"); mr.inputs["From Min"].default_value = 0.16; mr.inputs["From Max"].default_value = 0.80
         mr.interpolation_type = "SMOOTHSTEP"
         nt.links.new(a.outputs["Fac"], mr.inputs["Value"]); return mr.outputs["Result"]   # crisp vermilion border
     col = b.inputs["Base Color"].links[0].from_socket
@@ -195,10 +195,10 @@ def makeup_skin(mat):
     col = layer(col, attr("m_blush"), (232, 138, 138), 0.45)
     col = layer(col, attr("m_shadow"), (196, 140, 120), 0.32)
     col = layer(col, attr("m_liner"), (56, 36, 28), 0.6)
-    col = layer(col, attr("m_lip"), (218, 96, 100), 0.90)
-    pw = nt.nodes.new("ShaderNodeMath"); pw.operation = "POWER"; pw.inputs[1].default_value = 3.0
+    col = layer(col, attr("m_lip"), (204, 104, 106), 0.85)
+    pw = nt.nodes.new("ShaderNodeMath"); pw.operation = "POWER"; pw.inputs[1].default_value = 2.5
     nt.links.new(attr("m_lip"), pw.inputs[0])
-    col = layer(col, pw.outputs[0], (182, 52, 70), 0.65)          # gradient lip: deeper rose at the centre
+    col = layer(col, pw.outputs[0], (172, 66, 76), 0.5)          # gradient lip: deeper rose at the centre
     nt.links.new(col, b.inputs["Base Color"])
     rough_src = b.inputs["Roughness"].links[0].from_socket
     def rmix(src, mask, val):
@@ -206,9 +206,9 @@ def makeup_skin(mat):
         nt.links.new(mask, mx.inputs["Factor"]); nt.links.new(src, mx.inputs[2]); mx.inputs[3].default_value = val
         return mx.outputs[0]
     r = rmix(rough_src, attr("m_tzone"), 0.30)
-    r = rmix(r, attr("m_lip"), 0.22)
+    r = rmix(r, attr("m_lip"), 0.30)
     nt.links.new(r, b.inputs["Roughness"])
-    cw = nt.nodes.new("ShaderNodeMath"); cw.operation = "MULTIPLY"; cw.inputs[1].default_value = 0.45
+    cw = nt.nodes.new("ShaderNodeMath"); cw.operation = "MULTIPLY"; cw.inputs[1].default_value = 0.28
     nt.links.new(attr("m_lip"), cw.inputs[0]); nt.links.new(cw.outputs[0], b.inputs["Coat Weight"]); b.inputs["Coat Roughness"].default_value = 0.14
     # pores: fine voronoi bump on the face, added to the existing bump chain
     tc = nt.nodes.new("ShaderNodeTexCoord")
@@ -472,12 +472,12 @@ def build_brows(hd, seed=9):
         inner3 = hd.lm3(BROW_UP[s][0])[0]; outer3 = hd.lm3(BROW_UP[s][-1])[0]
         if inner3 is None or outer3 is None: continue
         along = (outer3 - inner3).normalized()
-        for _ in range(700):
+        for _ in range(520):
             t = rng.random() ** 0.9; w = rng.random()
             k = min(59, int(t * 59))
             # slimmer brow: use 85% of the landmark band, tapered at the tail
             taper = 1.0 - 0.55 * t
-            wm = 0.5 + (w - 0.5) * taper * 0.85
+            wm = 0.5 + (w - 0.5) * taper * 0.62
             x, y = U[k] * (1 - wm) + Lo[k] * wm
             root, nrm = hd.ray(x, y)
             if root is None: continue
@@ -487,7 +487,7 @@ def build_brows(hd, seed=9):
             L = 0.0055 + 0.002 * rng.random()
             pts = [tuple(root + nrm * 0.0002 + d * L * (i / (NP - 1)) + nrm * 0.0006 * math.sin(math.pi * i / (NP - 1))) for i in range(NP)]
             strands.append(np.array(pts))
-    return _hair_obj("Brows", strands, 0.00004, 0.00001, hair_mat("BrowMat", 0.78, 0.3, 0.45), hd)
+    return _hair_obj("Brows", strands, 0.00004, 0.00001, hair_mat("BrowMat", 0.70, 0.18, 0.45), hd)
 
 
 def build_face_detail(scene, body, rig, parts, render_lm, head_cam):

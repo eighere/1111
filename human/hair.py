@@ -15,7 +15,7 @@ def _world_mesh(obj, dg):
     ev.to_mesh_clear(); return V, F
 
 
-def build_hair(scene, body, rig, colliders, n_strands=22000, n_bangs=1700, seed=3):
+def build_hair(scene, body, rig, colliders, n_strands=22000, n_bangs=1300, seed=3):
     rnd = random.Random(seed); np.random.seed(seed)
     dg = bpy.context.evaluated_depsgraph_get()
     V, F = [], []
@@ -54,14 +54,14 @@ def build_hair(scene, body, rig, colliders, n_strands=22000, n_bangs=1700, seed=
     wf_tab = []
     for b0 in bins:
         m = near & (FW > 0.0) & (U >= b0) & (U < b0 + 0.01)
-        wf_tab.append(float(np.percentile(np.abs(S[m]), 98)) + 0.016 if m.sum() > 5 else 0.07)
+        wf_tab.append(float(np.percentile(np.abs(S[m]), 98)) + 0.009 if m.sum() > 5 else 0.07)
     print("face zone u_chin %.3f  half-widths" % u_chin, np.round(wf_tab, 3))
     U_TOP = -0.015
 
     def face_clear(q, part=1.0, st=None):
         # st: per-strand sticky side, so consecutive points never flip sides (no strands across the face)
         d = q - c; u = d.dot(up); fw = d.dot(fwd)
-        if fw < -0.035 or u > U_TOP or u < u_chin - 0.035:
+        if fw < -0.012 or u > U_TOP or u < u_chin - 0.035:
             return q
         w = float(np.interp(u, bins + 0.005, wf_tab)); sv = d.dot(side)
         if abs(sv) >= w:
@@ -125,15 +125,16 @@ def build_hair(scene, body, rig, colliders, n_strands=22000, n_bangs=1700, seed=
         strands.append((pts, int(gtree.query(tuple(p))[1]), margin, part))
     # see-through bangs: ~22 thin clumps across the forehead, tips converge per clump, ending just above the brows
     brow_z = c.z - 0.026
-    NCL = 17
+    NCL = 13
     cl_tip = {}
     for i in range(n_bangs):
-        for _ in range(80):
+        # roots gathered around each clump's centre line (gaps of bare forehead between clumps)
+        k = rnd.randrange(NCL); kc = ((k + 0.5) / NCL * 2 - 1) * 0.062
+        for _ in range(200):
             p, n = sample_root(); d = p - c
-            if d.dot(fwd) > 0.03 and abs(d.dot(side)) < 0.062:
+            if d.dot(fwd) > 0.03 and abs(d.dot(side) - kc) < 0.0022:
                 break
         sx = d.dot(side)
-        k = int(np.clip((sx / 0.062 * 0.5 + 0.5) * NCL, 0, NCL - 1))
         pts = [p + n * 0.001]; q = p.copy(); dd = (fwd * 0.85 - up * 0.25 + side * sx * 1.5).normalized()
         end_z = brow_z + 0.004 * rnd.random() + 0.006 * (abs(sx) / 0.062) ** 2
         while q.z > end_z and len(pts) < 45:
@@ -147,7 +148,7 @@ def build_hair(scene, body, rig, colliders, n_strands=22000, n_bangs=1700, seed=
         for g in grp:
             m = len(g); out_ = []
             for j, q in enumerate(g):
-                w = 0.85 * (j / (m - 1)) ** 1.2
+                w = 0.92 * (j / (m - 1)) ** 0.9
                 out_.append(q.lerp(tip + (g[-1] - tip) * 0.25, w))
             strands.append((out_, -1, 0.0, 0.0))
     # waves + clumping, resample to fixed point count
@@ -217,10 +218,10 @@ def hair_material():
     try: h.parametrization = "MELANIN"
     except Exception: pass
     ci = nt.nodes.new("ShaderNodeHairInfo")
-    mr = nt.nodes.new("ShaderNodeMapRange"); mr.inputs["To Min"].default_value = 0.64; mr.inputs["To Max"].default_value = 0.44
+    mr = nt.nodes.new("ShaderNodeMapRange"); mr.inputs["To Min"].default_value = 0.70; mr.inputs["To Max"].default_value = 0.46
     nt.links.new(ci.outputs["Intercept"], mr.inputs["Value"])
     nt.links.new(mr.outputs["Result"], h.inputs["Melanin"])
-    h.inputs["Melanin Redness"].default_value = 0.12
+    h.inputs["Melanin Redness"].default_value = 0.06
     h.inputs["Roughness"].default_value = 0.32
     h.inputs["Radial Roughness"].default_value = 0.35
     h.inputs["Coat"].default_value = 0.12

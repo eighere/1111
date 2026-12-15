@@ -166,11 +166,11 @@ def animate(scene, rig, ctr):
         _set_rot(root, [((0, 0, 1), yaw), ((0, 1, 0), roll)])
         root.keyframe_insert("location", frame=f); root.keyframe_insert("rotation_quaternion", frame=f)
         # spine counter-rotation and head stabilisation (+ the photo's slight head tilt)
-        for name, k in (("spine03", -0.35), ("spine02", -0.35), ("spine01", -0.25)):
-            _set_rot(pb[name], [((0, 0, 1), yaw * k), ((0, 1, 0), -roll * 0.4)])
+        for name, k, lean in (("spine03", -0.35, 1.0), ("spine02", -0.35, 1.5), ("spine01", -0.25, 2.0)):
+            _set_rot(pb[name], [((1, 0, 0), math.radians(lean)), ((0, 0, 1), yaw * k), ((0, 1, 0), -roll * 0.4)])
             pb[name].keyframe_insert("rotation_quaternion", frame=f)
         _set_rot(pb["neck01"], [((0, 0, 1), yaw * 0.1), ((0, 1, 0), -roll * 0.2)])
-        _set_rot(pb["head"], [((0, 1, 0), math.radians(-4.0)), ((1, 0, 0), math.radians(-3.0)), ((0, 0, 1), math.radians(2.0))])
+        _set_rot(pb["head"], [((0, 1, 0), math.radians(-4.0)), ((1, 0, 0), math.radians(-3.0)), ((0, 0, 1), math.radians(0.0))])
         pb["neck01"].keyframe_insert("rotation_quaternion", frame=f); pb["head"].keyframe_insert("rotation_quaternion", frame=f)
         for side, sfx in ((1, "L"), (-1, "R")):
             tgt, pole, frot = ctr[sfx]

@@ -36,7 +36,7 @@ def skin_material():
     bp = nt.nodes.new("ShaderNodeBump"); bp.inputs["Strength"].default_value = 0.12; bp.inputs["Distance"].default_value = 0.0004
     nt.links.new(n1.outputs["Fac"], bp.inputs["Height"]); nt.links.new(bp.outputs["Normal"], b.inputs["Normal"])
     ramp = nt.nodes.new("ShaderNodeValToRGB")
-    ramp.color_ramp.elements[0].color = srgb(214, 160, 134); ramp.color_ramp.elements[1].color = srgb(236, 192, 166)
+    ramp.color_ramp.elements[0].color = srgb(204, 148, 122); ramp.color_ramp.elements[1].color = srgb(232, 184, 158)
     n3 = nt.nodes.new("ShaderNodeTexNoise"); n3.inputs["Scale"].default_value = 140; n3.inputs["Detail"].default_value = 3
     nt.links.new(tc.outputs["Object"], n3.inputs["Vector"])
     mixf = nt.nodes.new("ShaderNodeMix"); mixf.data_type = "FLOAT"; mixf.inputs["Factor"].default_value = 0.35
@@ -45,7 +45,16 @@ def skin_material():
     b.inputs["Sheen Weight"].default_value = 0.12; b.inputs["Sheen Roughness"].default_value = 0.45
     b.inputs["Sheen Tint"].default_value = (1.0, 0.92, 0.88, 1)
     m["base_color_socket"] = "ramp"
-    nt.links.new(ramp.outputs["Color"], b.inputs["Base Color"])
+    # blotchy redness (capillaries / uneven tone): broad noise pushed toward a rosy tint
+    n4 = nt.nodes.new("ShaderNodeTexNoise"); n4.inputs["Scale"].default_value = 45; n4.inputs["Detail"].default_value = 5
+    nt.links.new(tc.outputs["Object"], n4.inputs["Vector"])
+    r4 = nt.nodes.new("ShaderNodeMapRange"); r4.inputs["From Min"].default_value = 0.45; r4.inputs["From Max"].default_value = 0.75
+    r4.inputs["To Max"].default_value = 0.22
+    nt.links.new(n4.outputs["Fac"], r4.inputs["Value"])
+    mr4 = nt.nodes.new("ShaderNodeMix"); mr4.data_type = "RGBA"; mr4.blend_type = "MULTIPLY"
+    nt.links.new(r4.outputs["Result"], mr4.inputs["Factor"]); nt.links.new(ramp.outputs["Color"], mr4.inputs[6])
+    mr4.inputs[7].default_value = srgb(238, 176, 168)
+    nt.links.new(mr4.outputs[2], b.inputs["Base Color"])
     rr = nt.nodes.new("ShaderNodeMapRange"); rr.inputs["To Min"].default_value = 0.36; rr.inputs["To Max"].default_value = 0.52
     nt.links.new(n2.outputs["Fac"], rr.inputs["Value"]); nt.links.new(rr.outputs["Result"], b.inputs["Roughness"])
     return m
@@ -174,12 +183,27 @@ def _anatomy_detail(body, rig):
                 mp = co[band][k]
                 disp += np.where(isb, 0.0022 * g(np.linalg.norm(co - mp, axis=1), 0.009), 0)
     # soften the nipples (no points through the crop top)
+    # find the nipple as the sharpest local bump (Laplacian height) on each breast, then Taubin-smooth around it
+    E = np.array([e.vertices[:] for e in me.edges])
+    nb = [[] for _ in range(len(co))]
+    for a_, b_ in E: nb[a_].append(b_); nb[b_].append(a_)
+    def lap(P, idx):
+        return np.array([P[nb[i]].mean(0) - P[i] for i in idx])
     for sfx in ("L", "R"):
         bt = np.array(bn["breast." + sfx].tail_local[:])
-        near = isb & (np.linalg.norm(co - bt, axis=1) < 0.09) & (nr[:, 1] < -0.5)
-        if near.any():
-            tip = co[near][np.argmin(co[near][:, 1])]
-            disp -= np.where(isb, 0.0045 * g(np.linalg.norm(co - tip, axis=1), 0.011), 0)
+        near = np.where(isb & (np.linalg.norm(co - bt, axis=1) < 0.10) & (nr[:, 1] < -0.2))[0]
+        if not len(near):
+            continue
+        hgt = -(lap(co, near) * nr[near]).sum(1)
+        tip = co[near[np.argmax(hgt)]]
+        reg = np.where(isb & (np.linalg.norm(co - tip, axis=1) < 0.035))[0]
+        P = co.copy()
+        for it in range(4):
+            P[reg] = P[reg] + 0.5 * lap(P, reg)
+        wgt = g(np.linalg.norm(co[reg] - tip, axis=1), 0.016)
+        dn = ((P[reg] - co[reg]) * nr[reg]).sum(1) * np.clip(wgt * 2.0, 0, 1) * 0.85
+        disp[reg] += np.where(isb[reg], dn, 0)
+        print("nipple %s: bump %.4f  smoothed %d verts, max |dn| %.4f" % (sfx, hgt.max(), len(reg), np.abs(dn).max()))
     # suprasternal notch + linea alba
     ca = np.array(bn["clavicle.L"].head_local[:])
     sn = np.array([0.0, 0, ca[2] + 0.012]); r = np.hypot(co[:, 0], co[:, 2] - sn[2])
