@@ -7,6 +7,8 @@ import bmesh
 from mathutils import Vector, Matrix
 from body import srgb
 
+import config as _C
+SIM_START, SIM_END = _C.FRAME_START - 15, _C.FRAME_END + 3
 ARM_BONES = ("shoulder01", "upperarm", "lowerarm", "wrist", "finger", "metacarpal")
 HAND_BONES = ("wrist", "finger", "metacarpal")
 
@@ -65,11 +67,39 @@ def _make_obj(name, verts, faces, mat, rig, weights, parent_body):
     return o
 
 
-def shell(bd, name, face_ok, offset, thickness, mat, subsurf=1, smooth=0, cuts=(), fcut=None):
+def _tent(P, co, vn, faces, offset, iters):
+    """Laplacian smoothing with a keep-outside constraint: fabric bridges over small body detail (nipples,
+    navel, ribs) instead of shrink-wrapping it, but never sinks below 'offset' along the body normal."""
+    n = len(P); nb = [set() for _ in range(n)]
+    for f in faces:
+        for i in range(len(f)):
+            a, b = f[i], f[(i + 1) % len(f)]; nb[a].add(b); nb[b].add(a)
+    bnd = np.zeros(n, bool)
+    ecount = {}
+    for f in faces:
+        for i in range(len(f)):
+            e = tuple(sorted((f[i], f[(i + 1) % len(f)]))); ecount[e] = ecount.get(e, 0) + 1
+    for (a, b), c in ecount.items():
+        if c == 1: bnd[a] = bnd[b] = True
+    idx = [np.array(sorted(x)) for x in nb]
+    for _ in range(iters):
+        Q = np.array([P[ix].mean(0) if len(ix) else P[i] for i, ix in enumerate(idx)])
+        Q[bnd] = P[bnd]
+        P = P * 0.4 + Q * 0.6
+        d = np.einsum("ij,ij->i", P - co, vn)
+        lo = d < offset
+        P[lo] += (offset - d[lo])[:, None] * vn[lo]
+    return P
+
+
+def shell(bd, name, face_ok, offset, thickness, mat, subsurf=1, smooth=0, cuts=(), fcut=None, tent=0):
     sel = [fi for fi in range(len(bd.faces)) if bd.is_body[bd.faces[fi]].all() and face_ok(fi)]
     vids = sorted({v for fi in sel for v in bd.faces[fi]})
     remap = {v: i for i, v in enumerate(vids)}
     verts = [(bd.co[v] + bd.vn[v] * offset).tolist() for v in vids]
+    if tent:
+        lf = [[remap[v] for v in bd.faces[fi]] for fi in sel]
+        verts = _tent(np.array(verts), bd.co[vids], bd.vn[vids], lf, offset, tent).tolist()
     faces = [[remap[v] for v in bd.faces[fi]] for fi in sel]
     o = _make_obj(name, verts, faces, mat, bd.rig, [bd.w[v] for v in vids], bd.body)
     if cuts:
@@ -130,8 +160,8 @@ def build_garments(body, rig):
     co, fc, fn = bd.co, bd.fcent, bd.fn
     mats = {
         "top": fabric("TopCotton", (236, 234, 228), rough=0.7, sheen=0.2, scale=1400, bump=0.12),
-        "jacket": fabric("JacketFleece", (150, 150, 152), rough=0.9, sheen=0.5, scale=300, bump=0.35, weave=False),
-        "skirt": fabric("SkirtWool", (66, 68, 74), rough=0.85, sheen=0.25, scale=700, bump=0.2),
+        "jacket": fabric("JacketFleece", (122, 123, 128), rough=0.88, sheen=0.25, scale=300, bump=0.3, weave=False),
+        "skirt": melange("SkirtMelange", (70, 71, 75)),
     }
     out = {}
     # --- crop top (strapless sweetheart bustier): smooth implicit edges
@@ -139,14 +169,14 @@ def build_garments(body, rig):
         x, y, z = fc[fi]
         if bd.face_w(fi, ARM_BONES) > 0.25 or bd.face_w(fi, ("neck", "head")) > 0.2:
             return False
-        return W(1.09) < z < W(1.31)
+        return W(1.06) < z < W(1.31)
     def top_f(c, wd):
         x, y, z = c[0] * bd.s, c[1] * bd.s, c[2] * bd.s
         fr = min(1.0, max(0.0, -y / 0.06 + 0.5))
         ztop = 1.262 + 0.012 * math.exp(-((abs(x) - 0.068) / 0.035) ** 2) - 0.034 * math.exp(-(x / 0.024) ** 2)
         ztop = ztop * fr + 1.245 * (1 - fr)
-        return max(1.122 - z, z - ztop)
-    out["top"], top_v = shell(bd, "CropTop", top_ok, 0.006, 0.0025, mats["top"], smooth=10, fcut=top_f)
+        return max(1.085 - z, z - ztop)
+    out["top"], top_v = shell(bd, "CropTop", top_ok, 0.006, 0.0025, mats["top"], smooth=10, fcut=top_f, tent=25)
     # --- cropped zip jacket: torso + sleeves, open front, stand collar
     def jacket_ok(fi):
         x, y, z = fc[fi]
@@ -155,7 +185,7 @@ def build_garments(body, rig):
             return False
         if arm > 0.35:
             return True
-        return W(1.07) < z < W(1.47)
+        return W(1.04) < z < W(1.47)
     def jk_f(c, wd):
         x, y, z = c[0] * bd.s, c[1] * bd.s, c[2] * bd.s
         arm = sum(w for k, w in wd.items() if k.startswith(ARM_BONES))
@@ -166,9 +196,10 @@ def build_garments(body, rig):
         f_open = (opening - abs(x)) if y < -0.02 else -1.0
         bk = min(1.0, max(0.0, y / 0.05 + 0.5))
         f_col = z - (1.432 + 0.03 * bk)
-        f_hem = 1.095 - z
+        f_hem = 1.068 - z
         return max(f_open, f_col, f_hem)
-    out["jacket"], jk_v = shell(bd, "Jacket", jacket_ok, 0.012, 0.004, mats["jacket"], smooth=8, fcut=jk_f)
+    out["jacket"], jk_v = shell(bd, "Jacket", jacket_ok, 0.010, 0.004, mats["jacket"], smooth=8, fcut=jk_f, tent=40)
+    _jacket_bands(out["jacket"], bd)
     # --- pleated mini skirt from the skirt helper
     out["skirt"] = skirt_from_helper(bd, mats["skirt"])
     # --- sneakers
@@ -179,7 +210,7 @@ def build_garments(body, rig):
     jk_safe = {v for v in jk_v if co[v][2] > W(1.12) and co[v][2] < W(1.38) and not (co[v][1] < 0 and abs(co[v][0]) < W(0.11))}
     hide |= _interior(bd, jk_safe, 2)
     zs = co[:, 2]
-    hide |= {i for i in range(len(co)) if bd.is_body[i] and W(0.80) < zs[i] < W(0.905) and abs(co[i][0]) < W(0.2) and bd.wsum(i, ARM_BONES) < 0.1}
+    hide |= {i for i in range(len(co)) if bd.is_body[i] and W(0.80) < zs[i] < W(0.935) and abs(co[i][0]) < W(0.2) and bd.wsum(i, ARM_BONES) < 0.1}
     hide |= {i for i in range(len(co)) if bd.is_body[i] and zs[i] < W(0.045)}
     g = body.vertex_groups["body"]
     g.remove(list(hide))
@@ -207,6 +238,83 @@ def _bisect(o, cuts):
                             v[dl][k] = w
                         break
     bm.to_mesh(o.data); bm.free()
+
+
+def melange(name, rgb):
+    """charcoal melange suiting: twill bump + fine two-tone heather fibres."""
+    m = fabric(name, rgb, rough=0.78, sheen=0.2, scale=900, bump=0.25)
+    nt = m.node_tree; b = nt.nodes["Principled BSDF"]
+    tc = nt.nodes.new("ShaderNodeTexCoord")
+    n = nt.nodes.new("ShaderNodeTexNoise"); n.inputs["Scale"].default_value = 2200.0; n.inputs["Detail"].default_value = 2
+    mp = nt.nodes.new("ShaderNodeMapping"); mp.inputs["Scale"].default_value = (1.0, 1.0, 6.0)
+    nt.links.new(tc.outputs["Object"], mp.inputs["Vector"]); nt.links.new(mp.outputs["Vector"], n.inputs["Vector"])
+    r = nt.nodes.new("ShaderNodeValToRGB"); r.color_ramp.elements[0].position = 0.42; r.color_ramp.elements[1].position = 0.6
+    r.color_ramp.elements[0].color = srgb(*[int(c * 0.72) for c in rgb]); r.color_ramp.elements[1].color = srgb(*[min(255, int(c * 1.35)) for c in rgb])
+    nt.links.new(n.outputs["Fac"], r.inputs["Fac"]); nt.links.new(r.outputs["Color"], b.inputs["Base Color"])
+    return m
+
+
+def _jacket_bands(o, bd):
+    """per-vertex distances to the front opening (zipper) and to hem/cuff/collar edges (rib knit), stored as
+    attributes and used by the jacket material: silver zipper teeth + dark tape, ribbed bands."""
+    from mathutils.kdtree import KDTree
+    me = o.data; bm = bmesh.new(); bm.from_mesh(me); bm.verts.ensure_lookup_table()
+    S = bd.s
+    zipv, ribv = [], []
+    for v in bm.verts:
+        if not v.is_boundary: continue
+        x, y, z = (c * S for c in v.co)
+        if y < -0.015 and abs(x) < 0.11 and 1.08 < z < 1.425:
+            zipv.append(v.co.copy())
+        else:
+            ribv.append(v.co.copy())
+    bm.free()
+    def dist(pts):
+        if not pts: return [1.0] * len(me.vertices)
+        kd = KDTree(len(pts))
+        for i, p in enumerate(pts): kd.insert(p, i)
+        kd.balance()
+        return [kd.find(v.co)[2] * S for v in me.vertices]
+    for nm, pts in (("d_zip", zipv), ("d_rib", ribv)):
+        a = me.attributes.new(nm, "FLOAT", "POINT"); a.data.foreach_set("value", dist(pts))
+    m = o.data.materials[0]; nt = m.node_tree; b = nt.nodes["Principled BSDF"]
+    out = [n for n in nt.nodes if n.type == "OUTPUT_MATERIAL"][0]
+    tc = nt.nodes.new("ShaderNodeTexCoord")
+    az = nt.nodes.new("ShaderNodeAttribute"); az.attribute_name = "d_zip"
+    ar = nt.nodes.new("ShaderNodeAttribute"); ar.attribute_name = "d_rib"
+    def band(src, lo, hi):
+        mr = nt.nodes.new("ShaderNodeMapRange"); mr.inputs["From Min"].default_value = lo; mr.inputs["From Max"].default_value = hi
+        mr.inputs["To Min"].default_value = 1.0; mr.inputs["To Max"].default_value = 0.0
+        nt.links.new(src.outputs["Fac"], mr.inputs["Value"]); return mr
+    teeth = band(az, 0.0045, 0.0055); tape = band(az, 0.010, 0.0115); rib = band(ar, 0.024, 0.027)
+    # rib knit: darker + vertical ribs bump
+    wv = nt.nodes.new("ShaderNodeTexWave"); wv.wave_type = "BANDS"; wv.bands_direction = "X"; wv.inputs["Scale"].default_value = 260.0
+    nt.links.new(tc.outputs["Object"], wv.inputs["Vector"])
+    bc_old = b.inputs["Base Color"].links[0].from_socket
+    mixc = nt.nodes.new("ShaderNodeMix"); mixc.data_type = "RGBA"
+    nt.links.new(rib.outputs["Result"], mixc.inputs["Factor"]); nt.links.new(bc_old, mixc.inputs[6])
+    mixc.inputs[7].default_value = srgb(104, 105, 110)
+    mixt = nt.nodes.new("ShaderNodeMix"); mixt.data_type = "RGBA"
+    nt.links.new(tape.outputs["Result"], mixt.inputs["Factor"]); nt.links.new(mixc.outputs[2], mixt.inputs[6])
+    mixt.inputs[7].default_value = srgb(70, 71, 75)
+    nt.links.new(mixt.outputs[2], b.inputs["Base Color"])
+    nrm_old = b.inputs["Normal"].links[0].from_socket
+    bp = nt.nodes.new("ShaderNodeBump"); bp.inputs["Distance"].default_value = 0.0008
+    mm = nt.nodes.new("ShaderNodeMath"); mm.operation = "MULTIPLY"
+    nt.links.new(wv.outputs["Fac"], mm.inputs[0]); nt.links.new(rib.outputs["Result"], mm.inputs[1])
+    nt.links.new(mm.outputs[0], bp.inputs["Height"]); nt.links.new(nrm_old, bp.inputs["Normal"]); bp.inputs["Strength"].default_value = 0.6
+    nt.links.new(bp.outputs["Normal"], b.inputs["Normal"])
+    # zipper teeth: metal shader mixed on top
+    metal = nt.nodes.new("ShaderNodeBsdfPrincipled")
+    metal.inputs["Base Color"].default_value = (0.75, 0.75, 0.77, 1); metal.inputs["Metallic"].default_value = 1.0
+    metal.inputs["Roughness"].default_value = 0.28
+    tw = nt.nodes.new("ShaderNodeTexWave"); tw.wave_type = "BANDS"; tw.bands_direction = "Z"; tw.inputs["Scale"].default_value = 420.0
+    nt.links.new(tc.outputs["Object"], tw.inputs["Vector"])
+    bpz = nt.nodes.new("ShaderNodeBump"); bpz.inputs["Strength"].default_value = 0.8; bpz.inputs["Distance"].default_value = 0.0006
+    nt.links.new(tw.outputs["Fac"], bpz.inputs["Height"]); nt.links.new(bpz.outputs["Normal"], metal.inputs["Normal"])
+    ms = nt.nodes.new("ShaderNodeMixShader")
+    nt.links.new(teeth.outputs["Result"], ms.inputs["Fac"]); nt.links.new(b.outputs[0], ms.inputs[1]); nt.links.new(metal.outputs[0], ms.inputs[2])
+    nt.links.new(ms.outputs[0], out.inputs["Surface"])
 
 
 def _iso_cut(o, fcut, subdiv=2):
@@ -257,9 +365,9 @@ def skirt_from_helper(bd, mat):
     co = bd.co
     torso = np.array([bd.is_body[i] and bd.wsum(i, ARM_BONES) < 0.05 for i in range(len(co))])
     P = co[torso]
-    waist, hem = W(0.93), W(0.625)
+    waist, hem = W(0.955), W(0.625)
     cy = float(np.mean(P[(P[:, 2] > hem) & (P[:, 2] < waist)][:, 1]))
-    NA, NZ, PLEATS = 128, 16, 26
+    NA, NZ, PLEATS = 160, 16, 20
     ang = np.arctan2(P[:, 1] - cy, P[:, 0]); rad = np.hypot(P[:, 0], P[:, 1] - cy)
     R = np.zeros((NZ + 1, NA))
     from scipy.spatial import ConvexHull
@@ -294,10 +402,10 @@ def skirt_from_helper(bd, mat):
             a = -math.pi + 2 * math.pi * j / NA
             u = (PLEATS * a / (2 * math.pi)) % 1.0
             saw = (u if u < 0.8 else (1 - u) * 4) - 0.4   # knife pleat profile
-            rr = (R[k, j] + W(0.010)) * (1 + 0.08 * t ** 1.2) + W(0.004 + 0.014 * t) * saw
+            rr = (R[k, j] + W(0.010)) * (1 + 0.08 * t ** 1.2) + W(0.007 + 0.020 * t) * saw
             verts.append((rr * math.cos(a), cy + rr * math.sin(a), z))
             front = max(0.0, -math.sin(a))
-            legw = 0.68 * t ** 1.2 * (0.30 + 0.70 * front)
+            legw = 0.35 * t ** 1.2 * (0.30 + 0.70 * front)
             fl = min(1.0, max(0.0, 0.5 + math.cos(a) * 1.4)); fr = 1.0 - fl
             wd = {"root": 1 - legw}
             for side, fs in (("L", fl), ("R", fr)):
@@ -310,12 +418,10 @@ def skirt_from_helper(bd, mat):
             a0 = k * NA + j; a1 = k * NA + (j + 1) % NA
             faces.append([a0, a1, a1 + NA, a0 + NA])
     o = _make_obj("Skirt", verts, faces, mat, bd.rig, weights, bd.body)
-    vg = o.vertex_groups.new(name="collide")
+    pin = o.vertex_groups.new(name="pin")
     for k in range(NZ + 1):
-        for j in range(NA):
-            a = -math.pi + 2 * math.pi * j / NA
-            fr_ = min(1.0, max(0.0, -math.sin(a) * 1.6 + 0.1))
-            vg.add([k * NA + j], min(1.0, max(0.0, (k - 3) / 4.0)) * fr_, "REPLACE")
+        w = 1.0 if k <= 2 else max(0.0, 1.0 - (k - 2) / 5.0) ** 1.5
+        pin.add([k * NA + j for j in range(NA)], w, "REPLACE")
     # waistband: smooth tube without pleats sitting on the top edge
     bv, bf, bw = [], [], []
     for k, (z, dr) in enumerate(((waist + W(0.012), 0.004), (waist - W(0.022), 0.008))):
@@ -329,13 +435,21 @@ def skirt_from_helper(bd, mat):
     m1 = wb.modifiers.new("Solid", "SOLIDIFY"); m1.thickness = 0.005; m1.offset = 1.0
     m2 = wb.modifiers.new("Sub", "SUBSURF"); m2.levels = 1; m2.render_levels = 2
     o["waistband"] = wb.name
-    # collision-like correction: keep the (deformed) skirt outside the (deformed) legs
-    sw = o.modifiers.new("KeepOut", "SHRINKWRAP"); sw.target = bd.body
-    sw.wrap_method = "NEAREST_SURFACEPOINT"; sw.wrap_mode = "OUTSIDE"; sw.offset = 0.018; sw.vertex_group = "collide"
-    sm = o.modifiers.new("Relax", "SMOOTH"); sm.factor = 0.5; sm.iterations = 3
+    # cloth: waist pinned (follows the armature), hem free; collides with the body
+    cl = o.modifiers.new("Cloth", "CLOTH")
+    st = cl.settings
+    st.quality = 8; st.mass = 0.12; st.air_damping = 1.5
+    st.tension_stiffness = 40; st.compression_stiffness = 40; st.shear_stiffness = 20; st.bending_stiffness = 6.0
+    st.tension_damping = 8; st.compression_damping = 8; st.bending_damping = 1.0
+    st.vertex_group_mass = "pin"; st.pin_stiffness = 4.0
+    cs = cl.collision_settings
+    cs.use_collision = True; cs.distance_min = 0.006; cs.collision_quality = 4; cs.use_self_collision = False
+    cl.point_cache.frame_start = SIM_START; cl.point_cache.frame_end = SIM_END
     so = o.modifiers.new("Solid", "SOLIDIFY"); so.thickness = 0.004; so.offset = 1.0
     sb = o.modifiers.new("Sub", "SUBSURF"); sb.levels = 1; sb.render_levels = 2
-    o.modifiers.move(len(o.modifiers) - 1, 1)
+    if "Collision" not in [m.type for m in bd.body.modifiers]:
+        co_ = bd.body.modifiers.new("Collision", "COLLISION")
+        bd.body.collision.thickness_outer = 0.008; bd.body.collision.cloth_friction = 2.0
     return o
 
 
@@ -444,3 +558,12 @@ def sneakers(bd):
         out["laces_" + side] = la
         out["sneaker_" + side] = o; out["sole_" + side] = so
     return out
+
+
+def bake_cloth(scene):
+    """bake every cloth cache in memory (protects it from depsgraph resets when cameras are added later)."""
+    import time
+    t = time.time()
+    with bpy.context.temp_override(scene=scene):
+        bpy.ops.ptcache.bake_all(bake=True)
+    print(f"cloth baked {time.time() - t:.1f}s")

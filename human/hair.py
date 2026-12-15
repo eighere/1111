@@ -129,6 +129,11 @@ def build_hair(scene, body, rig, colliders, n_strands=22000, n_bangs=520, seed=3
                 amp = 0.011 * np.clip((tt - 0.35) / 0.4, 0, 1)
                 R[k] += perp * amp * math.sin(ts[k] / 0.15 * 2 * math.pi + clump_phase[cl])
                 R[k] += rad * 0.005 * amp / 0.011 * math.cos(ts[k] / 0.15 * 2 * math.pi + clump_phase[cl])
+        tt_ = np.linspace(0, 1, NP)[:, None]
+        jit = np.cumsum(np.random.normal(0, 0.0016, (NP, 3)), 0) * tt_
+        if np.random.rand() < 0.03:   # flyaway
+            jit += np.cumsum(np.random.normal(0, 0.004, (NP, 3)), 0) * tt_ ** 2
+        R = R + jit
         for k in range(1, NP):
             R[k] = tuple(push_out(Vector(R[k]), 0.0035))
         out.append(R)
@@ -158,14 +163,14 @@ def hair_material():
     try: h.parametrization = "MELANIN"
     except Exception: pass
     ci = nt.nodes.new("ShaderNodeHairInfo")
-    mr = nt.nodes.new("ShaderNodeMapRange"); mr.inputs["To Min"].default_value = 0.72; mr.inputs["To Max"].default_value = 0.55
+    mr = nt.nodes.new("ShaderNodeMapRange"); mr.inputs["To Min"].default_value = 0.80; mr.inputs["To Max"].default_value = 0.66
     nt.links.new(ci.outputs["Intercept"], mr.inputs["Value"])
     nt.links.new(mr.outputs["Result"], h.inputs["Melanin"])
-    h.inputs["Melanin Redness"].default_value = 0.3
+    h.inputs["Melanin Redness"].default_value = 0.22
     h.inputs["Roughness"].default_value = 0.32
     h.inputs["Radial Roughness"].default_value = 0.35
     h.inputs["Coat"].default_value = 0.12
-    h.inputs["Random Color"].default_value = 0.12
-    h.inputs["Random Roughness"].default_value = 0.15
+    h.inputs["Random Color"].default_value = 0.2
+    h.inputs["Random Roughness"].default_value = 0.25
     nt.links.new(h.outputs[0], out.inputs["Surface"])
     return m

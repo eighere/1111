@@ -13,7 +13,7 @@ REACH = 0.25                   # ankle ahead of pelvis at heel strike (m)
 ANKLE_Z = 0.072
 HEEL = Vector((0, 0.055, -0.062))
 BALL = Vector((0, -0.105, -0.058))
-FOOT_X = 0.075                 # near-midline (model walk)
+FOOT_X = 0.090                 # slightly inside hip width (natural walk)
 PELVIS_Z0 = -0.022             # pelvis lowered vs. rest (slightly bent knees)
 
 
@@ -110,7 +110,7 @@ def setup(scene, rig):
     bpy.context.view_layer.update()
     W = lambda v: Vector(v)
     arm = {}
-    for sfx, bone_par, hand_w, pole_w in (("R", "root", (-0.180, -0.020, 0.975), (-0.48, 0.22, 1.12)),
+    for sfx, bone_par, hand_w, pole_w in (("R", "root", (-0.172, -0.012, 1.015), (-0.48, 0.22, 1.14)),
                                           ("L", "spine01", (0.095, -0.150, 1.215), (0.30, 0.12, 0.92))):
         tgt = _empty("IK_hand_" + sfx, scene); pole = _empty("Pole_elbow_" + sfx, scene)
         for e, w in ((tgt, hand_w), (pole, pole_w)):

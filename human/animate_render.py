@@ -26,9 +26,12 @@ def build_subject(scene):
     FP.add_photo_to_material(bpy.data.materials["Eye"], C.SUBJECT_IMG)
     g = GA.build_garments(b, rig)
     BG.build_bag(scene, b, rig, g["jacket"])
+    BG.build_earrings(scene, b, rig)
     ctr, arm = RA.setup(scene, rig); RA.animate(scene, rig, ctr)
     scene.frame_set(C.FRAME_START)
     HR.build_hair(scene, b, rig, [g["jacket"], g["top"]])
+    GA.bake_cloth(scene)
+    scene.frame_set(C.FRAME_START)
     return b, rig
 
 
