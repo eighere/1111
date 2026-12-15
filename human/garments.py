@@ -88,18 +88,46 @@ def _tent(P, co, vn, faces, offset, iters):
         P = P * 0.4 + Q * 0.6
         d = np.einsum("ij,ij->i", P - co, vn)
         lo = d < offset
-        P[lo] += (offset - d[lo])[:, None] * vn[lo]
+        P[lo] += (offset[lo] - d[lo])[:, None] * vn[lo]
     return P
+
+
+def _sleeve_wrinkles(o, bd):
+    """Compression folds at the inner elbow, the wrist (bunched sleeve) and the armpit, as rest-pose displacement
+    along the normal (rides the armature afterwards)."""
+    rb = bd.rig.data.bones
+    me = o.data; me.update()
+    co = np.array([v.co[:] for v in me.vertices]); nr = np.array([v.normal[:] for v in me.vertices])
+    disp = np.zeros(len(co))
+    for sfx in ("L", "R"):
+        sh = np.array(rb["upperarm01." + sfx].head_local[:]); el = np.array(rb["lowerarm01." + sfx].head_local[:])
+        wr = np.array(rb["lowerarm02." + sfx].tail_local[:])
+        a_up = (el - sh) / np.linalg.norm(el - sh); a_lo = (wr - el) / np.linalg.norm(wr - el)
+        for J, ax, rad, amp, wl, inner_w in ((el, (a_up + a_lo) / 2, 0.075, 0.0030, 0.017, 0.7),
+                                              (wr - a_lo * 0.05, a_lo, 0.06, 0.0022, 0.020, 0.3),
+                                              (sh + a_up * 0.06 - np.array([0, 0, 0.035]), a_up, 0.05, 0.0018, 0.022, 0.0)):
+            ax = ax / np.linalg.norm(ax)
+            d = co - J; t = d @ ax
+            radial = d - t[:, None] * ax; rl = np.linalg.norm(radial, axis=1) + 1e-9
+            m = np.exp(-(np.linalg.norm(d, axis=1) / rad) ** 2) * (rl < 0.07)
+            fwd_in = 0.5 + 0.5 * (radial @ np.array([0.0, -1.0, 0.0])) / rl     # inner elbow faces forward in the A-pose
+            ang = np.arctan2(radial[:, 1], radial[:, 2])
+            wave = np.sin(2 * np.pi * t / wl + 1.3 * np.sin(2 * ang + 0.7))
+            disp += amp * m * ((1 - inner_w) + inner_w * fwd_in) * wave
+    for v, dv in zip(me.vertices, disp):
+        v.co = Vector(v.co) + Vector(nr[v.index]) * float(dv)
+    me.update()
 
 
 def shell(bd, name, face_ok, offset, thickness, mat, subsurf=1, smooth=0, cuts=(), fcut=None, tent=0):
     sel = [fi for fi in range(len(bd.faces)) if bd.is_body[bd.faces[fi]].all() and face_ok(fi)]
     vids = sorted({v for fi in sel for v in bd.faces[fi]})
     remap = {v: i for i, v in enumerate(vids)}
-    verts = [(bd.co[v] + bd.vn[v] * offset).tolist() for v in vids]
+    off = np.array([offset(v) for v in vids]) if callable(offset) else np.full(len(vids), float(offset))
+    verts = (bd.co[vids] + bd.vn[vids] * off[:, None]).tolist()
     if tent:
         lf = [[remap[v] for v in bd.faces[fi]] for fi in sel]
-        verts = _tent(np.array(verts), bd.co[vids], bd.vn[vids], lf, offset, tent).tolist()
+        verts = _tent(np.array(verts), bd.co[vids], bd.vn[vids], lf, off, tent).tolist()
     faces = [[remap[v] for v in bd.faces[fi]] for fi in sel]
     o = _make_obj(name, verts, faces, mat, bd.rig, [bd.w[v] for v in vids], bd.body)
     if cuts:
@@ -198,7 +226,9 @@ def build_garments(body, rig):
         f_col = z - (1.432 + 0.03 * bk)
         f_hem = 1.068 - z
         return max(f_open, f_col, f_hem)
-    out["jacket"], jk_v = shell(bd, "Jacket", jacket_ok, 0.010, 0.004, mats["jacket"], smooth=8, fcut=jk_f, tent=40)
+    jk_off = lambda v: 0.010 - 0.0045 * min(1.0, max(0.0, (bd.wsum(v, ARM_BONES) - 0.3) / 0.5))   # fitted sleeves
+    out["jacket"], jk_v = shell(bd, "Jacket", jacket_ok, jk_off, 0.0035, mats["jacket"], smooth=8, fcut=jk_f, tent=40)
+    _sleeve_wrinkles(out["jacket"], bd)
     _jacket_bands(out["jacket"], bd)
     # --- pleated mini skirt from the skirt helper
     out["skirt"] = skirt_from_helper(bd, mats["skirt"])
@@ -367,7 +397,7 @@ def skirt_from_helper(bd, mat):
     P = co[torso]
     waist, hem = W(0.955), W(0.625)
     cy = float(np.mean(P[(P[:, 2] > hem) & (P[:, 2] < waist)][:, 1]))
-    NA, NZ, PLEATS = 160, 16, 20
+    NA, NZ, PLEATS = 200, 16, 20
     ang = np.arctan2(P[:, 1] - cy, P[:, 0]); rad = np.hypot(P[:, 0], P[:, 1] - cy)
     R = np.zeros((NZ + 1, NA))
     from scipy.spatial import ConvexHull
@@ -418,6 +448,16 @@ def skirt_from_helper(bd, mat):
             a0 = k * NA + j; a1 = k * NA + (j + 1) % NA
             faces.append([a0, a1, a1 + NA, a0 + NA])
     o = _make_obj("Skirt", verts, faces, mat, bd.rig, weights, bd.body)
+    # sharp knife-pleat folds: crease the vertical edges on the fold columns (survives the subsurf)
+    per = NA // PLEATS
+    fold_cols = {j for j in range(NA) if j % per in (0, int(round(0.8 * per)))}
+    cr = o.data.attributes.get("crease_edge") or o.data.attributes.new("crease_edge", "FLOAT", "EDGE")
+    vals = np.zeros(len(o.data.edges), np.float32)
+    for e in o.data.edges:
+        a, b = e.vertices
+        if a % NA == b % NA and a % NA in fold_cols:
+            vals[e.index] = 0.85
+    cr.data.foreach_set("value", vals)
     pin = o.vertex_groups.new(name="pin")
     for k in range(NZ + 1):
         w = 1.0 if k <= 2 else max(0.0, 1.0 - (k - 2) / 5.0) ** 1.5
@@ -439,7 +479,7 @@ def skirt_from_helper(bd, mat):
     cl = o.modifiers.new("Cloth", "CLOTH")
     st = cl.settings
     st.quality = 8; st.mass = 0.12; st.air_damping = 1.5
-    st.tension_stiffness = 40; st.compression_stiffness = 40; st.shear_stiffness = 20; st.bending_stiffness = 6.0
+    st.tension_stiffness = 40; st.compression_stiffness = 40; st.shear_stiffness = 20; st.bending_stiffness = 10.0
     st.tension_damping = 8; st.compression_damping = 8; st.bending_damping = 1.0
     st.vertex_group_mass = "pin"; st.pin_stiffness = 4.0
     cs = cl.collision_settings

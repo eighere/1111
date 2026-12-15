@@ -134,6 +134,59 @@ def apply_targets(body, table):
         TargetService.load_target(body, p, weight=w, name="x_" + rel.replace("/", "_"))
 
 
+def _anatomy_detail(body, rig):
+    """Bony landmarks the base mesh lacks, as one extra shape key (rig space, metres before height scaling):
+    clavicle ridges with supra/infraclavicular hollows, suprasternal notch, linea alba, patella, malleoli."""
+    import numpy as np
+    me = body.data
+    mix = body.shape_key_add(name="__mix", from_mix=True)
+    co = np.array([p.co[:] for p in mix.data]); body.shape_key_remove(mix)
+    tmp = bpy.data.meshes.new("tmpn"); tmp.from_pydata([tuple(c) for c in co], [], [list(p.vertices) for p in me.polygons]); tmp.update()
+    nr = np.array([v.normal[:] for v in tmp.vertices]); bpy.data.meshes.remove(tmp)
+    isb = np.zeros(len(co), bool); gi = body.vertex_groups["body"].index
+    for v in me.vertices:
+        if any(g.group == gi for g in v.groups): isb[v.index] = True
+    bn = rig.data.bones
+    g = lambda d, s: np.exp(-(d / s) ** 2)
+    disp = np.zeros(len(co))
+    front = isb & (nr[:, 1] < -0.25)
+    for sfx in ("L", "R"):
+        a = np.array(bn["clavicle." + sfx].head_local[:]); b = np.array(bn["clavicle." + sfx].tail_local[:])
+        b = a + (b - a) * 1.35                                    # bone stops short of the acromion
+        ab = b - a; t = np.clip(((co - a)[:, [0, 2]] @ ab[[0, 2]]) / (ab[[0, 2]] @ ab[[0, 2]]), 0, 1)
+        q = a + t[:, None] * ab; dz = co[:, 2] - (q[:, 2] + 0.004); dxz = np.hypot(co[:, 0] - q[:, 0], dz)
+        span = np.clip(t / 0.12, 0, 1) * np.clip((1 - t) / 0.15, 0, 1)
+        d = 0.0024 * g(dxz, 0.0065) - 0.0018 * g(dz - 0.017, 0.008) - 0.0009 * g(dz + 0.022, 0.011)
+        disp += np.where(front & (np.abs(co[:, 1] - a[1]) < 0.12), d * span, 0)
+        # patella + hollows beside it, malleoli
+        kj = np.array(bn["lowerleg01." + sfx].head_local[:])
+        near = isb & (np.linalg.norm(co - kj, axis=1) < 0.08) & (nr[:, 1] < -0.5)
+        if near.any():
+            pc = co[near][np.argmin(co[near][:, 1])] + np.array([0, 0, 0.008])
+            r = np.linalg.norm(co - pc, axis=1)
+            disp += np.where(isb, 0.0028 * g(r, 0.017) - 0.0012 * g(r - 0.034, 0.008) * (np.abs(co[:, 0] - pc[0]) > 0.012), 0)
+        aj = np.array(bn["lowerleg02." + sfx].tail_local[:])
+        band = isb & (np.abs(co[:, 2] - (aj[2] + 0.055)) < 0.02) & (np.linalg.norm((co - aj)[:, :2], axis=1) < 0.07)
+        if band.sum() > 4:
+            for k in (np.argmax(co[band][:, 0]), np.argmin(co[band][:, 0])):
+                mp = co[band][k]
+                disp += np.where(isb, 0.0022 * g(np.linalg.norm(co - mp, axis=1), 0.009), 0)
+    # suprasternal notch + linea alba
+    ca = np.array(bn["clavicle.L"].head_local[:])
+    sn = np.array([0.0, 0, ca[2] + 0.012]); r = np.hypot(co[:, 0], co[:, 2] - sn[2])
+    disp -= np.where(front & (co[:, 1] < ca[1] + 0.02), 0.0035 * g(r, 0.011), 0)
+    z0 = bn["spine02"].head_local[2]; z1 = bn["spine01"].head_local[2] + 0.02
+    zr = np.clip((co[:, 2] - z0) / 0.03, 0, 1) * np.clip((z1 - co[:, 2]) / 0.04, 0, 1)
+    disp -= np.where(isb & (nr[:, 1] < -0.6), 0.0011 * g(co[:, 0], 0.0065) * zr, 0)
+    kb = body.shape_key_add(name="x_anatomy", from_mix=False)
+    basis = body.data.shape_keys.reference_key
+    for i, dv in enumerate(disp):
+        if dv:
+            kb.data[i].co = basis.data[i].co + Vector(nr[i]) * float(dv)
+    kb.value = 1.0
+    print("anatomy detail: displaced verts", int((np.abs(disp) > 1e-5).sum()))
+
+
 def build_body(scene):
     m = TargetService.get_default_macro_info_dict()
     m.update(gender=0.0, age=0.40, muscle=0.42, weight=0.33, proportions=1.0, height=0.55, cupsize=0.6, firmness=0.65)
@@ -143,6 +196,7 @@ def build_body(scene):
     apply_targets(body, FACE_TARGETS); apply_targets(body, BODY_TARGETS)
     rig = HumanService.add_builtin_rig(body, "default")
     rig.name = "Rig"
+    _anatomy_detail(body, rig)
     if body.name not in scene.collection.all_objects:
         pass
     # bake shape keys into the mesh so the helpers keep the fitted shape (keeps object copies simple)

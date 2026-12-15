@@ -15,7 +15,7 @@ def _world_mesh(obj, dg):
     ev.to_mesh_clear(); return V, F
 
 
-def build_hair(scene, body, rig, colliders, n_strands=22000, n_bangs=1500, seed=3):
+def build_hair(scene, body, rig, colliders, n_strands=22000, n_bangs=2800, seed=3):
     rnd = random.Random(seed); np.random.seed(seed)
     dg = bpy.context.evaluated_depsgraph_get()
     V, F = [], []
@@ -115,7 +115,7 @@ def build_hair(scene, body, rig, colliders, n_strands=22000, n_bangs=1500, seed=
         strands.append((pts, int(gtree.query(tuple(p))[1]), margin, part))
     # see-through bangs: ~22 thin clumps across the forehead, tips converge per clump, ending just above the brows
     brow_z = c.z - 0.026
-    NCL = 22
+    NCL = 17
     cl_tip = {}
     for i in range(n_bangs):
         for _ in range(80):
@@ -137,7 +137,7 @@ def build_hair(scene, body, rig, colliders, n_strands=22000, n_bangs=1500, seed=
         for g in grp:
             m = len(g); out_ = []
             for j, q in enumerate(g):
-                w = 0.75 * (j / (m - 1)) ** 1.4
+                w = 0.85 * (j / (m - 1)) ** 1.2
                 out_.append(q.lerp(tip + (g[-1] - tip) * 0.25, w))
             strands.append((out_, -1, 0.0, 0.0))
     # waves + clumping, resample to fixed point count
@@ -173,7 +173,7 @@ def build_hair(scene, body, rig, colliders, n_strands=22000, n_bangs=1500, seed=
                 R[k] += rad * 0.007 * amp / 0.018 * math.cos(ts[k] / 0.15 * 2 * math.pi + clump_phase[cl])
         tt_ = np.linspace(0, 1, NP)[:, None]
         jit = np.cumsum(np.random.normal(0, 0.0016, (NP, 3)), 0) * tt_
-        if np.random.rand() < 0.03:   # flyaway
+        if np.random.rand() < 0.03 and cl >= 0 and (Vector(R[0]) - c).dot(fwd) < -0.02:   # flyaway (none at the face)
             jit += np.cumsum(np.random.normal(0, 0.004, (NP, 3)), 0) * tt_ ** 2
         R = R + jit
         for k in range(1, NP):

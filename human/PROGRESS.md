@@ -15,16 +15,25 @@
   Note: never cache evaluated objects across shape_key_add/remove (segfault) — fixed in Head.ray.
 - garments.py: tented iso-cut shells (top/jacket + zipper/rib attribute bands), cloth-sim skirt (bake_cloth), sneakers.
 - hair.py, bag.py (saddle bag + flap/buckle, strap hooks, earrings), rig_anim.py, subway_geo.py (+ make_textures.py signage).
-- animate_render.py build_subject STILL calls face_project (photo projection) — must be switched to face_detail.build_face_detail.
+- animate_render.py build_subject uses face_detail.build_face_detail (photo projection removed).
 
 ## Test scripts (scratchpad, not in repo)
 - t_face2.py (+ EXTRA=fd_extra.py) -> build/face2.png sheet: ref | front | 3/4 | side | eye close-up.
 
-## State at handoff
-- Face round in progress. Last fixes: lashes correct, sclera white, iris shrunk; darkening iris + warmer skin (render was running).
-- Latest face2.png (800px): eyes read clearly; iris STILL looks grey through the cornea (needs more saturated/darker
-  iris or less cornea reflection/whiteness), rectangular catchlight from the test area light; skin still pale-pink.
-- TODO: tune face shape (cheeks around mouth fuller than wanted, nose a bit broad), lip mask bleed / tone a bit too pink,
-  thinner sleeves + elbow/armpit wrinkles, body detail (collarbones, knees), wire face_detail into animate_render, regenerate
-  landmarks, then full still set + fresh critic round.
-- Round-2 in-scene stills exist in build/review/r2 (old face, not yet critiqued).
+## Round log
+### f1 (critic: realism 2, beauty 2, mood 3)
+Top defects: hair curtain over the face; buckled knock-kneed crouch walk; waxy skin; small lidless eyes; long face;
+slack open mouth; orange flat hair; tube torso; balloon sleeves; skirt/top detail; bag/hand; denoiser smear.
+### f2 fixes
+- hair.py: face exclusion zone (per-height face half-width from the body surface) during growth + after waves;
+  front strands steered to the temples; 22 clumped see-through bang clumps ending above the brows; scalp tinted
+  hair-brown under the part (m_scalp); colour melanin .76->.58, redness .14; stronger waves.
+- rig_anim.py: ROOT CAUSE of the crouch: ANKLE_Z was 6 cm above the fitted rig's ankle -> feet floated and knees bent.
+  Now _fit_ankle() measures the rest ankle; hinge IK (twist bones locked, knee/elbow single axis); FOOT_X .05 (model walk);
+  PELVIS_Z0 -0.010. Env overrides: KNEE_POLE_ANG, KNEE_POLE_X, FOOT_X, PELVIS_Z0, NO_HINGE.
+- body.py FACE_TARGETS: shorter forehead/midface/philtrum, eye scale .8 + trans-in .45 + slit .25 (almond, less sclera),
+  lip compression .25 (closed), fuller upper lip; FACE_OVR=<json> env to test target overrides.
+- face_detail.py: lower-lip mask clipped at the geometric border (_lower_lip_clip), crisp vermilion edge, gradient lip,
+  larger iris (+13%), lashes rooted on the lid margin (outward ray walk) and clumped, stronger pores; skin warmer + sheen.
+- garments.py: fitted sleeves (offset .0055 on arms), procedural elbow/wrist/armpit folds (_sleeve_wrinkles) [after f2 start].
+- review_face.py: full_side camera inside the car (x=-1.42, 24 mm).
