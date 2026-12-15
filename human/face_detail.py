@@ -75,6 +75,37 @@ def _bone_parent(o, rig, HM):
 
 
 # ------------------------------------------------------------------ makeup / tone masks
+def _lower_lip_clip(hd, co, nrm):
+    """MediaPipe tends to put the lower-lip outline too low on a CG head: clip the lower vermilion at the
+    geometric border, i.e. just above the most downward-facing band (lower lip underside -> mentolabial sulcus)."""
+    pts = [hd.lm3(i)[0] for i in (61, 291, 13, 14)]
+    if any(p is None for p in pts):
+        return np.ones(len(co))
+    cl, cr, up_in, lo_in = [np.array(p) for p in pts]
+    zc = 0.5 * (up_in[2] + lo_in[2]); xc = 0.5 * (cl[0] + cr[0]); hw = abs(cr[0] - cl[0]) * 0.5
+    keep = np.ones(len(co))
+    region = (np.abs(co[:, 0] - xc) < hw * 1.05) & (co[:, 2] < zc + 0.001) & (co[:, 2] > zc - 0.03) & (co[:, 1] < lo_in[1] + 0.02)
+    edges = np.linspace(xc - hw * 1.05, xc + hw * 1.05, 25)
+    zb = []
+    for a, b in zip(edges[:-1], edges[1:]):
+        m = region & (co[:, 0] >= a) & (co[:, 0] < b) & (nrm[:, 1] < -0.2) & (co[:, 2] < lo_in[2] - 0.0015)
+        if m.sum() < 3:
+            zb.append(np.nan); continue
+        idx = np.where(m)[0]; k = idx[np.argmin(nrm[idx, 2])]
+        zb.append(co[k, 2] + 0.25 * (zc - co[k, 2]))
+    zb = np.array(zb); xs = 0.5 * (edges[:-1] + edges[1:]); ok = ~np.isnan(zb)
+    if ok.sum() < 4:
+        return keep
+    dep = zc - zb; cen = ok & (np.abs(xs - xc) < hw * 0.5)
+    D = float(np.median(dep[cen])) if cen.any() else 0.008
+    D = min(max(D, 0.005), 0.011)
+    zb_v = zc - D * np.sqrt(np.clip(1 - ((co[:, 0] - xc) / (hw * 1.02)) ** 2, 0, 1))
+    soft = np.clip((co[:, 2] - zb_v) / 0.0006 + 0.5, 0, 1)
+    keep = np.where(region, soft, 1.0)
+    print("lower-lip border depth below contact (mm):", np.round(dep[ok] * 1000, 1), "-> D", round(D * 1000, 1))
+    return keep
+
+
 def paint_masks(hd):
     body = hd.body; me = body.data
     mix = body.shape_key_add(name="__mix", from_mix=True)
@@ -111,7 +142,7 @@ def paint_masks(hd):
         return d
 
     m = {}
-    m["m_lip"] = poly(LIPS_OUT, fw * 0.012) * front
+    m["m_lip"] = poly(LIPS_OUT, fw * 0.012) * front * _lower_lip_clip(hd, co, nrm)
     m["m_blush"] = (gauss(L[CHEEK["R"]], fw * 0.10, fw * 0.075) + gauss(L[CHEEK["L"]], fw * 0.10, fw * 0.075)) * front
     m["m_nose"] = gauss(L[4], fw * 0.045) * front
     sh = np.zeros(len(px)); ln = np.zeros(len(px))
@@ -145,7 +176,12 @@ def makeup_skin(mat):
     b.inputs["Subsurface Radius"].default_value = (1.0, 0.35, 0.2)
     b.inputs["Subsurface Scale"].default_value = 0.0045
     def attr(n):
-        a = nt.nodes.new("ShaderNodeAttribute"); a.attribute_name = n; return a.outputs["Fac"]
+        a = nt.nodes.new("ShaderNodeAttribute"); a.attribute_name = n
+        if n != "m_lip":
+            return a.outputs["Fac"]
+        mr = nt.nodes.new("ShaderNodeMapRange"); mr.inputs["From Min"].default_value = 0.30; mr.inputs["From Max"].default_value = 0.62
+        mr.interpolation_type = "SMOOTHSTEP"
+        nt.links.new(a.outputs["Fac"], mr.inputs["Value"]); return mr.outputs["Result"]   # crisp vermilion border
     col = b.inputs["Base Color"].links[0].from_socket
     def layer(src, mask, rgb, amt, blend="MIX"):
         mx = nt.nodes.new("ShaderNodeMix"); mx.data_type = "RGBA"; mx.blend_type = blend
@@ -157,7 +193,10 @@ def makeup_skin(mat):
     col = layer(col, attr("m_blush"), (236, 150, 150), 0.38)
     col = layer(col, attr("m_shadow"), (176, 118, 100), 0.42)
     col = layer(col, attr("m_liner"), (48, 30, 24), 0.85)
-    col = layer(col, attr("m_lip"), (212, 92, 96), 0.88)
+    col = layer(col, attr("m_lip"), (218, 96, 100), 0.90)
+    pw = nt.nodes.new("ShaderNodeMath"); pw.operation = "POWER"; pw.inputs[1].default_value = 3.0
+    nt.links.new(attr("m_lip"), pw.inputs[0])
+    col = layer(col, pw.outputs[0], (182, 52, 70), 0.65)          # gradient lip: deeper rose at the centre
     nt.links.new(col, b.inputs["Base Color"])
     rough_src = b.inputs["Roughness"].links[0].from_socket
     def rmix(src, mask, val):
@@ -176,7 +215,7 @@ def makeup_skin(mat):
     pm = nt.nodes.new("ShaderNodeMath"); pm.operation = "MULTIPLY"
     nt.links.new(vo.outputs["Distance"], pm.inputs[0]); nt.links.new(attr("m_face"), pm.inputs[1])
     old_n = b.inputs["Normal"].links[0].from_socket
-    bp = nt.nodes.new("ShaderNodeBump"); bp.inputs["Strength"].default_value = 0.10; bp.inputs["Distance"].default_value = 0.0003
+    bp = nt.nodes.new("ShaderNodeBump"); bp.inputs["Strength"].default_value = 0.22; bp.inputs["Distance"].default_value = 0.0003
     nt.links.new(pm.outputs[0], bp.inputs["Height"]); nt.links.new(old_n, bp.inputs["Normal"])
     nt.links.new(bp.outputs["Normal"], b.inputs["Normal"])
 
@@ -217,17 +256,17 @@ def iris_material():
     mp2 = nt.nodes.new("ShaderNodeMapping"); mp2.inputs["Scale"].default_value = (5.0, 160.0, 1.0)
     nt.links.new(cmb.outputs[0], mp2.inputs["Vector"]); nt.links.new(mp2.outputs[0], vo.inputs["Vector"])
     ramp = nt.nodes.new("ShaderNodeValToRGB"); cr = ramp.color_ramp; cr.interpolation = "LINEAR"
-    stops = [(0.0, (2, 2, 2)), (0.034, (2, 2, 2)), (0.040, (92, 58, 30)), (0.062, (70, 42, 22)), (0.085, (48, 28, 14)),
-             (0.098, (22, 13, 8)), (0.106, (30, 22, 18)), (0.118, (222, 214, 206)), (0.35, (238, 234, 228)), (1.0, (222, 204, 200))]
+    stops = [(0.0, (2, 2, 2)), (0.036, (2, 2, 2)), (0.043, (92, 58, 30)), (0.068, (70, 42, 22)), (0.095, (46, 27, 14)),
+             (0.110, (20, 12, 7)), (0.119, (30, 22, 18)), (0.132, (222, 214, 206)), (0.35, (238, 234, 228)), (1.0, (222, 204, 200))]
     cr.elements[0].position, cr.elements[0].color = stops[0][0], srgb(*stops[0][1])
     cr.elements[1].position, cr.elements[1].color = stops[-1][0], srgb(*stops[-1][1])
     for p_, c_ in stops[1:-1]:
         e = cr.elements.new(p_); e.color = srgb(*c_)
     nt.links.new(ang.outputs[0], ramp.inputs["Fac"])
-    irism = nt.nodes.new("ShaderNodeMapRange"); irism.inputs["From Min"].default_value = 0.096; irism.inputs["From Max"].default_value = 0.104
+    irism = nt.nodes.new("ShaderNodeMapRange"); irism.inputs["From Min"].default_value = 0.108; irism.inputs["From Max"].default_value = 0.117
     irism.inputs["To Min"].default_value = 1.0; irism.inputs["To Max"].default_value = 0.0
     nt.links.new(ang.outputs[0], irism.inputs["Value"])
-    pupm = nt.nodes.new("ShaderNodeMapRange"); pupm.inputs["From Min"].default_value = 0.034; pupm.inputs["From Max"].default_value = 0.040
+    pupm = nt.nodes.new("ShaderNodeMapRange"); pupm.inputs["From Min"].default_value = 0.036; pupm.inputs["From Max"].default_value = 0.043
     nt.links.new(ang.outputs[0], pupm.inputs["Value"])
     fib = nt.nodes.new("ShaderNodeMapRange"); fib.inputs["From Min"].default_value = 0.3; fib.inputs["From Max"].default_value = 0.7
     fib.inputs["To Min"].default_value = 0.45; fib.inputs["To Max"].default_value = 1.6
@@ -290,15 +329,15 @@ def build_eyes(hd, parts):
         # flatten the iris region slightly (anterior chamber depth under the cornea)
         for v in eb.data.vertices:
             d = v.co.normalized(); th = math.acos(max(-1, min(1, -d.y)))
-            if th < math.radians(19):
-                v.co = d * (r * 0.985) * (math.cos(math.radians(19)) / max(math.cos(th), 1e-3))
+            if th < math.radians(21.5):
+                v.co = d * (r * 0.985) * (math.cos(math.radians(21.5)) / max(math.cos(th), 1e-3))
         eb.data.materials.append(im)
         bpy.ops.mesh.primitive_uv_sphere_add(segments=64, ring_count=64, radius=r, location=c)
         co_ = bpy.context.active_object; co_.name = "Cornea_" + s
         co_.data.transform(Matrix.Rotation(math.radians(90), 4, "X"))
         for v in co_.data.vertices:
             d = v.co.normalized(); th = math.acos(max(-1, min(1, -d.y)))
-            bulge = 0.06 * max(0.0, 1 - th / math.radians(24)) ** 1.6
+            bulge = 0.06 * max(0.0, 1 - th / math.radians(27)) ** 1.6
             v.co = d * r * (0.992 + bulge)
         bm = bmesh.new(); bm.from_mesh(co_.data)
         bmesh.ops.delete(bm, geom=[v for v in bm.verts if math.acos(max(-1, min(1, -v.co.normalized().y))) > math.radians(30)], context="VERTS")
@@ -368,29 +407,51 @@ def build_lashes(hd, parts, seed=5):
         parts[k].hide_render = True; parts[k].hide_viewport = True
     up_ax = (hd.HM.to_3x3() @ Vector((0, 1, 0))).normalized()
     fwd = Vector((0, -1, 0)); fwd = (fwd - up_ax * fwd.dot(up_ax)).normalized()
-    strands = []
-    NP = 6
+    strands = []; clumps = {}
+    NP = 7
     for s in ("R", "L"):
-        for lid, n, sign in ((UPPER_LID[s], 95, 1.0), (LOWER_LID[s], 40, -1.0)):
+        ec, er = _eye_center(hd.body, "helper-l-eye" if s == "L" else "helper-r-eye")
+        c2 = np.mean(np.concatenate([hd.lm[UPPER_LID[s]], hd.lm[LOWER_LID[s]]]), 0)
+        for lid, n, sign in ((UPPER_LID[s], 85, 1.0), (LOWER_LID[s], 28, -1.0)):
             P2, tt = _interp_lm(hd, lid, n)        # outer -> inner
+            inner3 = hd.lm3(lid[-1])[0]
             for (x, y), t in zip(P2, tt):
-                x += rng.normal(0, 0.4); root, nrm = hd.ray(x, y)
+                x += rng.normal(0, 0.4)
+                o2 = np.array([x, y]) - c2; o2 /= np.linalg.norm(o2) + 1e-9
+                root = None
+                for k in np.arange(0.0, 9.0, 0.75):      # walk outward until the ray lands on the lid (not the socket)
+                    h, _n = hd.ray(x + o2[0] * k, y + o2[1] * k)
+                    if h is not None and (h - ec).length < er * 1.5 and (h - ec).dot(fwd) > 0.0:
+                        root = h; break
                 if root is None: continue
+                rad = (root - ec).normalized()
+                root = ec + rad * max((root - ec).length, er * 1.035)
                 outer = 1 - t
                 if sign > 0:
-                    L = 0.0048 + 0.0032 * outer ** 1.3 + rng.normal(0, 0.0005)
+                    L = 0.0048 + 0.0030 * outer ** 1.3 + rng.normal(0, 0.0005)
                 else:
-                    L = 0.0018 + 0.0012 * outer + rng.normal(0, 0.0003)
-                root = root - up_ax * sign * 0.0007 + fwd * 0.0003
-                lat = (root - Vector(hd.lm3(lid[-1])[0] or root)).normalized() if hd.lm3(lid[-1])[0] is not None else Vector()
-                d = (fwd * 1.0 + up_ax * (0.12 if sign > 0 else -0.35) + lat * 0.3 * outer).normalized()
+                    L = 0.0020 + 0.0012 * outer + rng.normal(0, 0.0003)
+                lat = (root - inner3).normalized() if inner3 is not None else Vector()
+                d = (rad * 0.35 + fwd * 0.85 + up_ax * sign * 0.05 + lat * 0.45 * outer).normalized()
+                d = (d + Vector(rng.normal(0, 0.06, 3))).normalized()
+                ck = math.floor(t * (14 if sign > 0 else 6) + 0.5)          # clumps: tips converge
                 pts = []
                 for i in range(NP):
                     u = i / (NP - 1)
-                    p = root + d * L * u + up_ax * sign * L * (0.45 if sign > 0 else 0.1) * u ** 2
-                    pts.append(tuple(p))
+                    p = root + d * L * u + up_ax * sign * L * (0.32 if sign > 0 else 0.08) * u ** 2.2
+                    pts.append(p)
+                clumps.setdefault((s, sign, ck), []).append(pts)
                 strands.append(np.array(pts))
-    return _hair_obj("Lashes", strands, 0.00007, 0.000012, hair_mat("LashMat", 0.95, 0.2, 0.35), hd)
+    for key, grp in clumps.items():
+        tip = sum((g[-1] for g in grp), Vector()) / len(grp)
+        for g in grp:
+            out = []
+            for i, p in enumerate(g):
+                w = 0.45 * (i / (NP - 1)) ** 1.5
+                out.append(tuple(p.lerp(tip + (g[-1] - tip) * 0.4, w)))
+            strands.append(np.array(out))
+    print("lashes", len(strands))
+    return _hair_obj("Lashes", strands, 0.00009, 0.000012, hair_mat("LashMat", 0.95, 0.2, 0.35), hd)
 
 
 def build_brows(hd, seed=9):

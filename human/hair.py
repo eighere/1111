@@ -15,7 +15,7 @@ def _world_mesh(obj, dg):
     ev.to_mesh_clear(); return V, F
 
 
-def build_hair(scene, body, rig, colliders, n_strands=22000, n_bangs=520, seed=3):
+def build_hair(scene, body, rig, colliders, n_strands=22000, n_bangs=1500, seed=3):
     rnd = random.Random(seed); np.random.seed(seed)
     dg = bpy.context.evaluated_depsgraph_get()
     V, F = [], []
@@ -42,6 +42,31 @@ def build_hair(scene, body, rig, colliders, n_strands=22000, n_bangs=520, seed=3
             scalp.append(fa)
     areas = np.array([f.calc_area() for f in scalp]); cum = np.cumsum(areas) / areas.sum()
     print("scalp faces", len(scalp))
+    _scalp_paint(body, scalp, bm)
+    # face exclusion zone: per height slice, the half-width of the face surface in front of the ears
+    nb = len(body.data.vertices)
+    Vb = np.array([tuple(v) for v in V[:nb]]); D = Vb - np.array(c)
+    U = D @ np.array(up); FW = D @ np.array(fwd); S = D @ np.array(side)
+    near = np.linalg.norm(D, axis=1) < 0.24
+    cm = near & (FW > 0.05) & (np.abs(S) < 0.015)
+    u_chin = float(U[cm].min()) if cm.any() else -0.17
+    bins = np.arange(u_chin - 0.04, 0.03, 0.01)
+    wf_tab = []
+    for b0 in bins:
+        m = near & (FW > 0.0) & (U >= b0) & (U < b0 + 0.01)
+        wf_tab.append(float(np.percentile(np.abs(S[m]), 98)) + 0.012 if m.sum() > 5 else 0.07)
+    print("face zone u_chin %.3f  half-widths" % u_chin, np.round(wf_tab, 3))
+    U_TOP = -0.015
+
+    def face_clear(q, part=1.0):
+        d = q - c; u = d.dot(up); fw = d.dot(fwd)
+        if fw < -0.01 or u > U_TOP or u < u_chin - 0.035:
+            return q
+        w = float(np.interp(u, bins + 0.005, wf_tab)); sv = d.dot(side)
+        if abs(sv) >= w:
+            return q
+        sg = math.copysign(1.0, sv) if abs(sv) > 0.004 else part
+        return q + side * (sg * w - sv)
 
     def sample_root():
         fa = scalp[int(np.searchsorted(cum, rnd.random()))]
@@ -80,36 +105,53 @@ def build_hair(scene, body, rig, colliders, n_strands=22000, n_bangs=520, seed=3
         q = p + n * margin * 0.5; dd = tang; step = 0.012
         L = 0.0
         while L < length:
-            dd = (dd * 0.8 + G * 0.2 + fwd * 0.04 * front_bias * (q.z < c.z - 0.08)).normalized()
-            q = q + dd * step; q = push_out(q, margin)
+            dq = q - c; steer = Vector((0, 0, 0))
+            if dq.dot(fwd) > -0.02 and U_TOP - 0.01 < dq.dot(up) < 0.06 and abs(dq.dot(side)) < 0.08:
+                steer = side * (math.copysign(1.0, dq.dot(side)) if abs(dq.dot(side)) > 0.004 else part) * 0.35
+            dd = (dd * 0.8 + G * 0.2 + steer + fwd * 0.04 * front_bias * (q.z < c.z - 0.08)).normalized()
+            q = q + dd * step; q = face_clear(push_out(q, margin), part)
             dd = (q - pts[-1]).normalized() if (q - pts[-1]).length > 1e-6 else dd
             pts.append(q.copy()); L += step
-        strands.append((pts, int(gtree.query(tuple(p))[1]), margin))
-    # bangs: forward-down over the forehead, ending just above the brows
-    brow_z = c.z - 0.028
+        strands.append((pts, int(gtree.query(tuple(p))[1]), margin, part))
+    # see-through bangs: ~22 thin clumps across the forehead, tips converge per clump, ending just above the brows
+    brow_z = c.z - 0.026
+    NCL = 22
+    cl_tip = {}
     for i in range(n_bangs):
-        for _ in range(50):
+        for _ in range(80):
             p, n = sample_root(); d = p - c
-            if d.dot(fwd) > 0.035 and abs(d.dot(side)) < 0.058:
+            if d.dot(fwd) > 0.03 and abs(d.dot(side)) < 0.062:
                 break
         sx = d.dot(side)
-        pts = [p + n * 0.001]; q = p.copy(); dd = (fwd * 0.9 - up * 0.2 + side * sx * 2).normalized()
-        while q.z > brow_z + 0.005 * rnd.random() and len(pts) < 40:
-            dd = (dd + G * 0.22).normalized(); q = push_out(q + dd * 0.008, 0.004 + 0.006 * rnd.random())
+        k = int(np.clip((sx / 0.062 * 0.5 + 0.5) * NCL, 0, NCL - 1))
+        pts = [p + n * 0.001]; q = p.copy(); dd = (fwd * 0.85 - up * 0.25 + side * sx * 1.5).normalized()
+        end_z = brow_z + 0.004 * rnd.random() + 0.006 * (abs(sx) / 0.062) ** 2
+        while q.z > end_z and len(pts) < 45:
+            dd = (dd + G * 0.20).normalized(); q = push_out(q + dd * 0.006, 0.003 + 0.004 * rnd.random())
             pts.append(q.copy())
-        strands.append((pts, -1, 0.0))
+        if len(pts) < 4:
+            continue
+        cl_tip.setdefault(k, []).append(pts)
+    for k, grp in cl_tip.items():
+        tip = sum((g[-1] for g in grp), Vector()) / len(grp)
+        for g in grp:
+            m = len(g); out_ = []
+            for j, q in enumerate(g):
+                w = 0.75 * (j / (m - 1)) ** 1.4
+                out_.append(q.lerp(tip + (g[-1] - tip) * 0.25, w))
+            strands.append((out_, -1, 0.0, 0.0))
     # waves + clumping, resample to fixed point count
     NP = 24
     out = []
     centers = {}
-    for pts, cl, _ in strands:
+    for pts, cl, _, _p in strands:
         if cl >= 0:
             centers.setdefault(cl, []).append(pts)
     clump_path = {}
     for cl, lst in centers.items():
         ref = lst[0]
         clump_path[cl] = ref
-    for pts, cl, _ in strands:
+    for pts, cl, _, prt in strands:
         P = np.array([tuple(v) for v in pts])
         seg = np.linalg.norm(np.diff(P, axis=0), axis=1); s_ = np.concatenate([[0], np.cumsum(seg)]); Ltot = s_[-1] or 1e-6
         ts = np.linspace(0, Ltot, NP)
@@ -126,16 +168,17 @@ def build_hair(scene, body, rig, colliders, n_strands=22000, n_bangs=520, seed=3
                 rad = R[k] - np.array(c); rad /= np.linalg.norm(rad) + 1e-9
                 perp = np.cross(tan, rad); perp /= np.linalg.norm(perp) + 1e-9
                 tt = ts[k] / Ltot
-                amp = 0.011 * np.clip((tt - 0.35) / 0.4, 0, 1)
+                amp = 0.018 * np.clip((tt - 0.28) / 0.35, 0, 1)
                 R[k] += perp * amp * math.sin(ts[k] / 0.15 * 2 * math.pi + clump_phase[cl])
-                R[k] += rad * 0.005 * amp / 0.011 * math.cos(ts[k] / 0.15 * 2 * math.pi + clump_phase[cl])
+                R[k] += rad * 0.007 * amp / 0.018 * math.cos(ts[k] / 0.15 * 2 * math.pi + clump_phase[cl])
         tt_ = np.linspace(0, 1, NP)[:, None]
         jit = np.cumsum(np.random.normal(0, 0.0016, (NP, 3)), 0) * tt_
         if np.random.rand() < 0.03:   # flyaway
             jit += np.cumsum(np.random.normal(0, 0.004, (NP, 3)), 0) * tt_ ** 2
         R = R + jit
         for k in range(1, NP):
-            R[k] = tuple(push_out(Vector(R[k]), 0.0035))
+            q = push_out(Vector(R[k]), 0.0035)
+            R[k] = tuple(face_clear(q, prt) if cl >= 0 else q)
         out.append(R)
     # curves datablock
     cv = bpy.data.hair_curves.new("Hair")
@@ -163,10 +206,10 @@ def hair_material():
     try: h.parametrization = "MELANIN"
     except Exception: pass
     ci = nt.nodes.new("ShaderNodeHairInfo")
-    mr = nt.nodes.new("ShaderNodeMapRange"); mr.inputs["To Min"].default_value = 0.80; mr.inputs["To Max"].default_value = 0.66
+    mr = nt.nodes.new("ShaderNodeMapRange"); mr.inputs["To Min"].default_value = 0.76; mr.inputs["To Max"].default_value = 0.58
     nt.links.new(ci.outputs["Intercept"], mr.inputs["Value"])
     nt.links.new(mr.outputs["Result"], h.inputs["Melanin"])
-    h.inputs["Melanin Redness"].default_value = 0.22
+    h.inputs["Melanin Redness"].default_value = 0.14
     h.inputs["Roughness"].default_value = 0.32
     h.inputs["Radial Roughness"].default_value = 0.35
     h.inputs["Coat"].default_value = 0.12
@@ -174,3 +217,39 @@ def hair_material():
     h.inputs["Random Roughness"].default_value = 0.25
     nt.links.new(h.outputs[0], out.inputs["Surface"])
     return m
+
+
+def _scalp_paint(body, scalp, bm):
+    """Hair-coloured scalp under the strands (no bare shiny skin at the part)."""
+    me = body.data
+    a = me.attributes.get("m_scalp") or me.attributes.new("m_scalp", "FLOAT", "POINT")
+    vals = np.zeros(len(me.vertices), np.float32)
+    for fa in scalp:
+        for v in fa.verts:
+            if v.index < len(vals):
+                vals[v.index] = 1.0
+    a.data.foreach_set("value", vals)
+    for mat in me.materials:
+        if mat is None or not mat.use_nodes:
+            continue
+        nt = mat.node_tree
+        bs = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
+        if bs is None or "ScalpMix" in nt.nodes:
+            continue
+        at = nt.nodes.new("ShaderNodeAttribute"); at.attribute_name = "m_scalp"
+        mx = nt.nodes.new("ShaderNodeMix"); mx.name = "ScalpMix"; mx.data_type = "RGBA"
+        mx.inputs["B"].default_value = (0.10, 0.065, 0.04, 1)
+        nt.links.new(at.outputs["Fac"], mx.inputs["Factor"])
+        inp = bs.inputs["Base Color"]
+        if inp.is_linked:
+            nt.links.new(inp.links[0].from_socket, mx.inputs["A"])
+        else:
+            mx.inputs["A"].default_value = inp.default_value
+        nt.links.new(mx.outputs["Result"], inp)
+        rr = nt.nodes.new("ShaderNodeMix"); rr.data_type = "FLOAT"; rr.inputs["B"].default_value = 0.8
+        rin = bs.inputs["Roughness"]
+        if rin.is_linked:
+            nt.links.new(rin.links[0].from_socket, rr.inputs["A"])
+        else:
+            rr.inputs["A"].default_value = rin.default_value
+        nt.links.new(at.outputs["Fac"], rr.inputs["Factor"]); nt.links.new(rr.outputs["Result"], rin)

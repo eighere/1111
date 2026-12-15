@@ -36,8 +36,14 @@ def skin_material():
     bp = nt.nodes.new("ShaderNodeBump"); bp.inputs["Strength"].default_value = 0.12; bp.inputs["Distance"].default_value = 0.0004
     nt.links.new(n1.outputs["Fac"], bp.inputs["Height"]); nt.links.new(bp.outputs["Normal"], b.inputs["Normal"])
     ramp = nt.nodes.new("ShaderNodeValToRGB")
-    ramp.color_ramp.elements[0].color = srgb(224, 178, 154); ramp.color_ramp.elements[1].color = srgb(240, 202, 178)
-    nt.links.new(n2.outputs["Fac"], ramp.inputs["Fac"])
+    ramp.color_ramp.elements[0].color = srgb(214, 160, 134); ramp.color_ramp.elements[1].color = srgb(236, 192, 166)
+    n3 = nt.nodes.new("ShaderNodeTexNoise"); n3.inputs["Scale"].default_value = 140; n3.inputs["Detail"].default_value = 3
+    nt.links.new(tc.outputs["Object"], n3.inputs["Vector"])
+    mixf = nt.nodes.new("ShaderNodeMix"); mixf.data_type = "FLOAT"; mixf.inputs["Factor"].default_value = 0.35
+    nt.links.new(n2.outputs["Fac"], mixf.inputs["A"]); nt.links.new(n3.outputs["Fac"], mixf.inputs["B"])
+    nt.links.new(mixf.outputs["Result"], ramp.inputs["Fac"])
+    b.inputs["Sheen Weight"].default_value = 0.12; b.inputs["Sheen Roughness"].default_value = 0.45
+    b.inputs["Sheen Tint"].default_value = (1.0, 0.92, 0.88, 1)
     m["base_color_socket"] = "ramp"
     nt.links.new(ramp.outputs["Color"], b.inputs["Base Color"])
     rr = nt.nodes.new("ShaderNodeMapRange"); rr.inputs["To Min"].default_value = 0.36; rr.inputs["To Max"].default_value = 0.52
@@ -80,24 +86,27 @@ TDIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vendor", "mpfb"
 
 # face: soft oval V-line, slim cheekbones, large soft eyes with aegyo-sal, small straight nose, full lips, gentle smile
 FACE_TARGETS = {
-    "head/head-oval": 0.55, "head/head-scale-horiz-decr": 0.12, "head/head-fat-decr": 0.25,
-    "chin/chin-width-decr": 0.55, "chin/chin-triangle": 0.35, "chin/chin-prominent-incr": 0.15,
-    "chin/chin-bones-decr": 0.35, "chin/chin-height-decr": 0.10,
-    "cheek/l-cheek-bones-decr": 0.35, "cheek/r-cheek-bones-decr": 0.35,
-    "cheek/l-cheek-volume-decr": 0.25, "cheek/r-cheek-volume-decr": 0.25,
-    "eyes/l-eye-scale-incr": 0.5, "eyes/r-eye-scale-incr": 0.5,
-    "eyes/l-eye-height2-incr": 0.35, "eyes/r-eye-height2-incr": 0.35,
-    "eyes/l-eye-corner2-down": 0.25, "eyes/r-eye-corner2-down": 0.25,
-    "eyes/l-eye-bag-height-incr": 0.35, "eyes/r-eye-bag-height-incr": 0.35,
-    "eyes/l-eye-bag-incr": 0.25, "eyes/r-eye-bag-incr": 0.25,
-    "eyes/l-eye-eyefold-up": 0.3, "eyes/r-eye-eyefold-up": 0.3,
-    "eyes/l-eye-epicanthus-out": 0.2, "eyes/r-eye-epicanthus-out": 0.2,
-    "nose/nose-scale-horiz-decr": 0.30, "nose/nose-flaring-decr": 0.45, "nose/nose-nostrils-width-decr": 0.35,
-    "nose/nose-point-width-decr": 0.45, "nose/nose-hump-decr": 0.30, "nose/nose-point-up": 0.20,
-    "nose/nose-scale-vert-decr": 0.10, "nose/nose-width1-decr": 0.2,
-    "mouth/mouth-upperlip-volume-incr": 0.35, "mouth/mouth-lowerlip-volume-incr": 0.45,
+    "head/head-oval": 0.35, "head/head-scale-horiz-decr": 0.12, "head/head-fat-decr": 0.25, "head/head-round": 0.15,
+    "head/head-scale-vert-decr": 0.12,
+    "chin/chin-width-decr": 0.6, "chin/chin-triangle": 0.35, "chin/chin-prominent-incr": 0.15,
+    "chin/chin-bones-decr": 0.35, "chin/chin-height-decr": 0.25,
+    "cheek/l-cheek-bones-decr": 0.35, "cheek/r-cheek-bones-decr": 0.35, "cheek/l-cheek-inner-incr": 0.2,
+    "cheek/r-cheek-inner-incr": 0.2,
+    "eyes/l-eye-scale-incr": 0.8, "eyes/r-eye-scale-incr": 0.8, "eyes/l-eye-height2-incr": 0.15,
+    "eyes/r-eye-height2-incr": 0.15, "eyes/l-eye-corner2-down": 0.25, "eyes/r-eye-corner2-down": 0.25,
+    "eyes/l-eye-bag-height-incr": 0.55, "eyes/r-eye-bag-height-incr": 0.55, "eyes/l-eye-bag-incr": 0.25,
+    "eyes/r-eye-bag-incr": 0.25, "eyes/l-eye-eyefold-up": 0.3, "eyes/r-eye-eyefold-up": 0.3,
+    "eyes/l-eye-epicanthus-out": 0.2, "eyes/r-eye-epicanthus-out": 0.2, "eyes/l-eye-trans-in": 0.45,
+    "eyes/r-eye-trans-in": 0.45,
+    "nose/nose-scale-horiz-decr": 0.3, "nose/nose-flaring-decr": 0.45, "nose/nose-nostrils-width-decr": 0.35,
+    "nose/nose-point-width-decr": 0.45, "nose/nose-hump-decr": 0.3, "nose/nose-point-up": 0.2,
+    "nose/nose-scale-vert-decr": 0.25, "nose/nose-width1-decr": 0.2, "nose/nose-trans-up": 0.12,
+    "mouth/mouth-upperlip-volume-incr": 0.55, "mouth/mouth-lowerlip-volume-incr": 0.45,
     "mouth/mouth-cupidsbow-incr": 0.45, "mouth/mouth-scale-horiz-decr": 0.25, "mouth/mouth-angles-up": 0.45,
-    "expression/units/asian/mouth-corner-puller": 0.28, "expression/units/asian/mouth-elevation": 0.05,
+    "mouth/mouth-trans-up": 0.28, "mouth/mouth-upperlip-height-incr": 0.25,
+    "expression/units/asian/mouth-corner-puller": 0.18, "expression/units/asian/mouth-compression": 0.25,
+    "expression/units/asian/eye-left-slit": 0.25, "expression/units/asian/eye-right-slit": 0.25,
+    "forehead/forehead-scale-vert-decr": 0.25,
 }
 # body: slim, small waist, natural hip line, slender arms, long straight legs, slim long neck
 BODY_TARGETS = {
@@ -113,6 +122,11 @@ BODY_TARGETS = {
 
 
 def apply_targets(body, table):
+    ovr = os.environ.get("FACE_OVR")
+    if ovr and table is FACE_TARGETS:
+        import json
+        table = dict(table); table.update(json.load(open(ovr)))
+        table = {k: v for k, v in table.items() if v}
     for rel, w in table.items():
         p = os.path.join(TDIR, rel + ".target.gz")
         if not os.path.exists(p):

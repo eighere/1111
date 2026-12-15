@@ -5,6 +5,7 @@ import math
 import bpy
 from mathutils import Vector, Quaternion, Matrix, Euler
 import config as C
+import os as _os
 
 T_STEP = 1.0 / C.STEP_FREQ
 CYCLE = 2 * T_STEP
@@ -13,8 +14,10 @@ REACH = 0.25                   # ankle ahead of pelvis at heel strike (m)
 ANKLE_Z = 0.072
 HEEL = Vector((0, 0.055, -0.062))
 BALL = Vector((0, -0.105, -0.058))
-FOOT_X = 0.090                 # slightly inside hip width (natural walk)
-PELVIS_Z0 = -0.022             # pelvis lowered vs. rest (slightly bent knees)
+FOOT_X = float(_os.environ.get("FOOT_X", "0.050"))   # feet close to the centre line (model walk)
+KNEE_POLE_ANG = float(_os.environ.get("KNEE_POLE_ANG", "-90"))
+KNEE_POLE_X = float(_os.environ.get("KNEE_POLE_X", "0.10"))
+PELVIS_Z0 = float(_os.environ.get("PELVIS_Z0", "-0.010"))   # pelvis barely lowered: near-straight stance legs
 
 
 def t_of(f):
@@ -92,16 +95,37 @@ def _bone_parent(e, rig, bone):
     e.parent = rig; e.parent_type = "BONE"; e.parent_bone = bone
 
 
+def _hinge(pb, upper, upper_tw, lower, lower_tw):
+    """IK only in the ball joint and a single-axis hinge: twist bones don't bend (no rubber shins/forearms)."""
+    if _os.environ.get("NO_HINGE"):
+        return
+    for n in (upper_tw, lower_tw):
+        b = pb[n]; b.lock_ik_x = b.lock_ik_y = b.lock_ik_z = True
+    b = pb[lower]; b.lock_ik_y = True; b.lock_ik_z = True
+
+
+def _fit_ankle(rig):
+    """Ankle target height / foot pivots from the fitted rig (sole on the floor)."""
+    global ANKLE_Z
+    bpy.context.view_layer.update()
+    z = (rig.matrix_world @ rig.data.bones["lowerleg02.L"].tail_local).z
+    ANKLE_Z = z + 0.004
+    HEEL.z = -ANKLE_Z + 0.006; BALL.z = -ANKLE_Z + 0.008
+    print("ankle rest z %.3f -> ANKLE_Z %.3f" % (z, ANKLE_Z))
+
+
 def setup(scene, rig):
     s = rig.scale[0]
     pb = rig.pose.bones
+    _fit_ankle(rig)
     ctr = {}
     # legs
     for side, sfx in ((1, "L"), (-1, "R")):
         tgt = _empty("IK_foot_" + sfx, scene); pole = _empty("Pole_knee_" + sfx, scene)
         ik = pb["lowerleg02." + sfx].constraints.new("IK")
-        ik.target = tgt; ik.pole_target = pole; ik.chain_count = 4; ik.pole_angle = math.radians(-90)
+        ik.target = tgt; ik.pole_target = pole; ik.chain_count = 4; ik.pole_angle = math.radians(KNEE_POLE_ANG)
         ik.use_tail = True
+        _hinge(pb, "upperleg01." + sfx, "upperleg02." + sfx, "lowerleg01." + sfx, "lowerleg02." + sfx)
         frot = _empty("Rot_foot_" + sfx, scene)
         cr = pb["foot." + sfx].constraints.new("COPY_ROTATION"); cr.target = frot
         cr.target_space = cr.owner_space = "WORLD"
@@ -118,6 +142,7 @@ def setup(scene, rig):
             e.matrix_world = Matrix.Translation(rig.matrix_world.translation + Vector(w) * 1.0)
         ik = pb["lowerarm02." + sfx].constraints.new("IK")
         ik.target = tgt; ik.pole_target = pole; ik.chain_count = 4; ik.pole_angle = math.radians(-90); ik.use_tail = True
+        _hinge(pb, "upperarm01." + sfx, "upperarm02." + sfx, "lowerarm01." + sfx, "lowerarm02." + sfx)
         arm[sfx] = (tgt, pole)
     # fingers: left grips strap, right rests on the hip
     for fb in [b for b in pb if b.name.startswith("finger") and b.name.endswith(".L") and not b.name.startswith("finger1")]:
@@ -151,6 +176,6 @@ def animate(scene, rig, ctr):
             tgt, pole, frot = ctr[sfx]
             a, pitch = foot(t, side)
             tgt.location = a; tgt.keyframe_insert("location", frame=f)
-            pole.location = (side * 0.10 + off.x, body_y(t) - 1.0, 0.55); pole.keyframe_insert("location", frame=f)
+            pole.location = (side * KNEE_POLE_X + off.x, body_y(t) - 1.0, 0.55); pole.keyframe_insert("location", frame=f)
             R = Euler((pitch, 0, side * math.radians(-5))).to_matrix() @ rest_foot[sfx]
             frot.rotation_euler = R.to_euler(); frot.keyframe_insert("rotation_euler", frame=f)

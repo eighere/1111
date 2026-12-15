@@ -51,7 +51,7 @@ def main(tag):
         ("face_side", (face.x + 0.75, face.y + 0.02, face.z + 0.02), face - Vector((0, 0, 0.02)), 85, (720, 720), 128, 0.01, 2.8, eye),
         ("upper_body", (0.25, by - 1.5, 1.35), (0, by, 1.25), 50, (720, 900), 64, 0.02, 4.0, eye),
         ("full_front", (0.0, by - 3.6, 1.05), (0, by, 0.86), 45, (600, 900), 48, 0.02, None, None),
-        ("full_side", (-3.0, by, 1.0), (0, by, 0.86), 45, (600, 900), 48, 0.02, None, None),
+        ("full_side", (-1.42, by, 0.95), (0, by, 0.86), 24, (600, 900), 48, 0.02, None, None),
     ]
     for name, loc, tgt, lens, res, spp, thr, fs, foc in shots:
         if only and name not in only.split(","): continue
