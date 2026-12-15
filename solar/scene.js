@@ -7,7 +7,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 
 const W = 1920, H = 1080;
-export const DURATION = 78;
+export const DURATION = 80;
 
 // ---------- 결정론적 노이즈 ----------
 function hash3(x, y, z) {
@@ -281,9 +281,9 @@ const shots = [
     return { pos, look }; } },
   orbitShot('jupiter', 45, 53, { d0: 28, d1: 20, a0: -1.15, a1: -0.25, e0: 0.22, e1: 0.1 }),
   orbitShot('saturn', 53, 62, { d0: 42, d1: 27, a0: 1.0, a1: 0.2, e0: 0.75, e1: 0.3 }),
-  orbitShot('uranus', 62, 65.5, { d0: 17, d1: 13, a0: -0.95, a1: -0.35, e0: 0.22 }),
-  orbitShot('neptune', 65.5, 69, { d0: 13, d1: 10.5, a0: 0.95, a1: 0.35, e0: 0.18 }),
-  { t0: 69, t1: DURATION, eval(t) { const k = ease((t - 69) / (DURATION - 69 - 1)); return { pos: new THREE.Vector3(lerp(40, 0, k), lerp(70, 470, k), lerp(150, 330, k)), look: new THREE.Vector3(0, 0, 0) }; } },
+  orbitShot('uranus', 62, 66.5, { d0: 17, d1: 13, a0: -0.95, a1: -0.35, e0: 0.22 }),
+  orbitShot('neptune', 66.5, 71, { d0: 13, d1: 10.5, a0: 0.95, a1: 0.35, e0: 0.18 }),
+  { t0: 71, t1: DURATION, eval(t) { const k = ease((t - 71) / (DURATION - 71 - 1)); return { pos: new THREE.Vector3(lerp(40, 0, k), lerp(70, 470, k), lerp(150, 330, k)), look: new THREE.Vector3(0, 0, 0) }; } },
 ];
 const BLEND = 2.0;
 function cameraAt(t) {
@@ -291,7 +291,8 @@ function cameraAt(t) {
   const cur = shots[i].eval(t);
   if (i > 0 && t < shots[i].t0 + BLEND) {
     const prev = shots[i - 1].eval(t); const k = ease((t - shots[i].t0) / BLEND);
-    return { pos: prev.pos.lerp(cur.pos, k), look: prev.look.lerp(cur.look, k) };
+    const kl = ease(Math.min(1, (t - shots[i].t0) / (BLEND * 0.6))); // 카메라가 먼저 다음 대상 쪽으로 고개를 돌린다
+    return { pos: prev.pos.lerp(cur.pos, k), look: prev.look.lerp(cur.look, kl) };
   }
   return cur;
 }
@@ -299,16 +300,16 @@ function cameraAt(t) {
 // ---------- 자막 ----------
 const captions = [
   [7.4, 13.6, '태양', '태양계 전체 질량의 99.8%를 차지하는 별'],
-  [14.4, 18.8, '수성', '태양에 가장 가까운 행성 · 1년이 88일'],
-  [19.4, 23.8, '금성', '두꺼운 대기에 갇힌 열 · 표면 약 465°C'],
-  [24.4, 32.6, '지구와 달', '액체 물이 흐르는 행성 · 달은 27.3일마다 한 바퀴'],
-  [33.4, 38.6, '화성', '붉은 산화철 먼지로 덮인 사막 행성'],
-  [39.4, 44.6, '소행성대', '화성과 목성 사이를 도는 수많은 암석 조각'],
-  [45.4, 52.6, '목성', '지구 1,300개가 들어가는 가장 큰 행성'],
-  [53.4, 61.6, '토성', '얼음과 암석 조각으로 이루어진 거대한 고리'],
-  [62.4, 65.3, '천왕성', '옆으로 누운 채 자전하는 얼음 거인'],
-  [65.9, 68.8, '해왕성', '초속 수백 m의 바람이 부는 가장 먼 행성'],
-  [69.8, 76.2, '하나의 공간, 하나의 카메라', '모든 장면은 코드로 지은 하나의 3D 우주 안에서 촬영되었습니다'],
+  [15.4, 18.8, '수성', '태양에 가장 가까운 행성 · 1년이 88일'],
+  [20.4, 23.8, '금성', '두꺼운 대기에 갇힌 열 · 표면 약 465°C'],
+  [25.6, 32.6, '지구와 달', '액체 물이 흐르는 행성 · 달은 27.3일마다 한 바퀴'],
+  [34.6, 38.6, '화성', '붉은 산화철 먼지로 덮인 사막 행성'],
+  [40.2, 44.6, '소행성대', '화성과 목성 사이를 도는 수많은 암석 조각'],
+  [46.6, 52.6, '목성', '지구 1,300개가 들어가는 가장 큰 행성'],
+  [55.0, 61.6, '토성', '얼음과 암석 조각으로 이루어진 거대한 고리'],
+  [63.8, 66.3, '천왕성', '옆으로 누운 채 자전하는 얼음 거인'],
+  [68.2, 70.8, '해왕성', '초속 수백 m의 바람이 부는 가장 먼 행성'],
+  [72.6, 78.2, '하나의 공간, 하나의 카메라', '모든 장면은 코드로 지은 하나의 3D 우주 안에서 촬영되었습니다'],
 ];
 const capEl = document.getElementById('cap'), capT = capEl.querySelector('.t'), capS = capEl.querySelector('.s');
 const titleEl = document.getElementById('title'), fadeEl = document.getElementById('fade');
@@ -331,7 +332,7 @@ function renderAt(t) {
   const ma = 0.9 + 0.25 * t; bodies.earth.moon.position.set(5 * Math.cos(ma), 0.4 * Math.sin(ma), -5 * Math.sin(ma));
   bodies.earth.moon.rotation.y = ma;
   belt.rotation.y = BELT_OMEGA * t;
-  const lineOp = 0.22 * Math.max(1 - ease((t - 5) / 3), ease((t - 70) / 3));
+  const lineOp = 0.22 * Math.max(1 - ease((t - 5) / 3), ease((t - 72) / 3));
   orbitLines.forEach(l => { l.material.opacity = lineOp; l.visible = lineOp > 0.003; });
 
   const c = cameraAt(t); camera.position.copy(c.pos); camera.lookAt(c.look);

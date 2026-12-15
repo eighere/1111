@@ -1,4 +1,4 @@
-"""코드로 작곡한 앰비언트 배경음 (78초). 장면 전환 시각에 '휘익' 소리를 넣는다.
+"""코드로 작곡한 앰비언트 배경음 (80초). 장면 전환 시각에 '휘익' 소리를 넣는다.
 사용법: python3 music.py music.wav
 """
 import sys
@@ -6,7 +6,7 @@ import numpy as np
 from scipy.io import wavfile
 from scipy.signal import fftconvolve, butter, sosfilt
 
-SR, DUR = 44100, 78.0
+SR, DUR = 44100, 80.0
 t = np.arange(int(SR * DUR)) / SR
 rng = np.random.default_rng(7)
 
@@ -34,7 +34,7 @@ drone = 0.6 * np.sin(2 * np.pi * note(36) * t) + 0.3 * np.sin(2 * np.pi * note(4
 
 # 장면 전환 휘익 (필터링된 노이즈 스윕)
 whoosh = np.zeros_like(t)
-for c in [7, 14, 19, 24, 33, 39, 45, 53, 62, 65.5, 69]:
+for c in [7, 14, 19, 24, 33, 39, 45, 53, 62, 66.5, 71]:
     s = c - 0.6; n = int(SR * 2.2); i0 = int(SR * s)
     noise = rng.standard_normal(n)
     sos = butter(2, [300, 2500], btype='band', fs=SR, output='sos')

@@ -11,7 +11,7 @@ GPT-6 Astra가 영상을 만든다고 알려진 방식을 그대로 따라 했�
 ```bash
 npm install
 node render.mjs --stills 10,28,58            # 검수용 스틸 → stills/
-node render.mjs --out video_noaudio.mp4       # 전체 렌더 (1920x1080, 30fps, 78초)
+node render.mjs --out video_noaudio.mp4       # 전체 렌더 (1920x1080, 30fps, 80초)
 python3 music.py music.wav
 ffmpeg -i video_noaudio.mp4 -i music.wav -c:v copy -c:a aac -b:a 192k -shortest solar_system_tour.mp4
 ```
