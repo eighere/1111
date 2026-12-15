@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>DANCE</title>
+<style>
+  html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: #000; }
+  canvas { display: block; }
+  #flash, #fade { position: absolute; inset: 0; pointer-events: none; }
+  #flash { background: #fff; opacity: 0; mix-blend-mode: screen; }
+  #fade { background: #000; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "./node_modules/three/build/three.module.js",
+               "three/addons/": "./node_modules/three/examples/jsm/" } }
+</script>
+</head>
+<body>
+<div id="flash"></div>
+<div id="fade"></div>
+<script type="module" src="./dance.js"></script>
+</body>
+</html>

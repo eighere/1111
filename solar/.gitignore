@@ -1,0 +1,5 @@
+node_modules/
+stills/
+video_noaudio.mp4
+music.wav
+*.mp4
