@@ -119,7 +119,7 @@ def fabric(name, rgb, rough=0.8, sheen=0.3, scale=900, bump=0.25, weave=True):
     nt.links.new(src, bp.inputs["Height"]); nt.links.new(bp.outputs["Normal"], b.inputs["Normal"])
     nz2 = nt.nodes.new("ShaderNodeTexNoise"); nz2.inputs["Scale"].default_value = 40; nt.links.new(tc.outputs["Object"], nz2.inputs["Vector"])
     ramp = nt.nodes.new("ShaderNodeValToRGB")
-    ramp.color_ramp.elements[0].color = srgb(*[int(c * 0.9) for c in rgb]); ramp.color_ramp.elements[1].color = srgb(*[min(255, int(c * 1.06)) for c in rgb])
+    ramp.color_ramp.elements[0].color = srgb(*[int(c * 0.95) for c in rgb]); ramp.color_ramp.elements[1].color = srgb(*[min(255, int(c * 1.03)) for c in rgb])
     nt.links.new(nz2.outputs["Fac"], ramp.inputs["Fac"]); nt.links.new(ramp.outputs["Color"], b.inputs["Base Color"])
     return m
 
@@ -342,15 +342,17 @@ def skirt_from_helper(bd, mat):
 def sneakers(bd):
     """lofted sneaker per foot: cross-sections sampled from the foot mesh along its length (no toe lobes)."""
     W = bd.W
-    up = fabric("SneakerLeather", (238, 236, 230), rough=0.45, sheen=0.05, scale=500, bump=0.1, weave=False)
-    solem = fabric("SneakerSole", (226, 222, 208), rough=0.65, sheen=0.0, scale=200, bump=0.05, weave=False)
+    from bag import leather
+    up = leather("SneakerLeather", (242, 241, 237), rough=0.42)
+    solem = fabric("SneakerSole", (214, 208, 192), rough=0.7, sheen=0.0, scale=200, bump=0.05, weave=False)
+    lace = fabric("Lace", (212, 212, 208), rough=0.8, sheen=0.2, scale=1500, bump=0.1)
     out = {}
     co = bd.co
     for side in ("L", "R"):
         idx = [i for i in range(len(co)) if bd.is_body[i] and co[i][2] < W(0.11) and bd.wsum(i, ("foot." + side, "toe")) + bd.wsum(i, ("lowerleg02." + side,)) > 0.5
                and (co[i][0] > 0) == (side == "L")]
         P = co[idx]
-        y0, y1 = P[:, 1].min() - W(0.012), P[:, 1].max() + W(0.012)   # toe (-y) .. heel (+y)
+        y0, y1 = P[:, 1].min() - W(0.004), P[:, 1].max() + W(0.010)   # toe (-y) .. heel (+y)
         NS, NA = 28, 28
         verts, faces, wts = [], [], []
         from mathutils.kdtree import KDTree
@@ -366,40 +368,79 @@ def sneakers(bd):
         prm = np.array(prm)
         from scipy.ndimage import uniform_filter1d
         prm = uniform_filter1d(prm, 7, axis=0, mode="nearest")
+        def endr(t):   # rounded toe / heel in plan view
+            e = min(1.0, t / 0.16, (1 - t) / 0.10)
+            return math.sqrt(max(0.0, 1 - (1 - max(0.0, e)) ** 2))
+        def spring(t):  # toe spring (front lifts)
+            return W(0.012) * max(0.0, (0.25 - t) / 0.25) ** 2
+        SOLE_H = W(0.024)
+        def wfx(k):
+            return wts_at(prm[k][0], y0 + (y1 - y0) * k / NS, W(0.03))
+        def wts_at(x, y, z):
+            _, nk, _ = kd.find((x, y, z)); return bd.w[idx[nk]]
+        # --- sole: rounded-rect cross-section slab following the plan outline
+        sv, sw_ = [], []
         for k in range(NS + 1):
-            t = k / NS
-            y = y0 + (y1 - y0) * t
-            xc, hw, top = prm[k]
-            # sneaker profile: low toe box, collar height at heel, rounded ends
-            prof_top = min(top, W(0.045) + W(0.040) * t ** 1.2) if t < 0.85 else min(top, W(0.085))
-            prof_top = max(prof_top, W(0.035))
-            endr = math.sin(math.pi * min(1.0, t * 6, (1 - t) * 6) / 2) ** 0.5
-            hw *= 0.35 + 0.65 * endr
-            ht = prof_top * (0.55 + 0.45 * endr)
+            t = k / NS; y = y0 + (y1 - y0) * t; xc, hw, top = prm[k]
+            hw2 = (hw + W(0.006)) * (0.30 + 0.70 * endr(t))
             for j in range(NA):
-                a = 2 * math.pi * j / NA
-                cx, cz = math.cos(a), math.sin(a)
-                # superellipse cross-section sitting on z=0
-                ex = math.copysign(abs(cx) ** 0.55, cx); ez = math.copysign(abs(cz) ** 0.7, cz)
-                z = ht / 2 + ez * ht / 2
-                verts.append((xc + ex * hw, y, max(W(-0.0), z)))
-                _, nk, _ = kd.find(verts[-1])
-                wts.append(bd.w[idx[nk]])
+                a_ = 2 * math.pi * j / NA
+                cx, cz = math.cos(a_), math.sin(a_)
+                ex = math.copysign(abs(cx) ** 0.25, cx); ez = math.copysign(abs(cz) ** 0.25, cz)
+                sv.append((xc + ex * hw2, y, spring(t) + SOLE_H / 2 + ez * SOLE_H / 2)); sw_.append(wts_at(xc, y, W(0.03)))
+        sfaces = []
         for k in range(NS):
             for j in range(NA):
                 a0 = k * NA + j; a1 = k * NA + (j + 1) % NA
-                faces.append([a0, a1, a1 + NA, a0 + NA])
-        faces.append(list(range(NA))[::-1]); faces.append([NS * NA + j for j in range(NA)])
-        o = _make_obj("Sneaker_" + side, verts, faces, up, bd.rig, wts, bd.body)
-        sb = o.modifiers.new("Sub", "SUBSURF"); sb.levels = 1; sb.render_levels = 2
-        o.modifiers.move(len(o.modifiers) - 1, 0)
-        # sole slab: lower 1.6 cm ring scaled out slightly
-        sv = [(x + (x - (verts[i][0] if False else x)) * 0, y, z) for i, (x, y, z) in enumerate(verts)]
-        sverts = [(x, y, min(z, W(0.016))) for (x, y, z) in verts]
-        so = _make_obj("SneakerSole_" + side, sverts, faces, solem, bd.rig, wts, bd.body)
-        dsp = so.modifiers.new("Push", "DISPLACE"); dsp.strength = W(0.003); dsp.mid_level = 0.0
-        so.modifiers.move(len(so.modifiers) - 1, 0)
+                sfaces.append([a0, a1, a1 + NA, a0 + NA])
+        sfaces.append(list(range(NA))[::-1]); sfaces.append([NS * NA + j for j in range(NA)])
+        so = _make_obj("SneakerSole_" + side, sv, sfaces, solem, bd.rig, sw_, bd.body)
         sb = so.modifiers.new("Sub", "SUBSURF"); sb.levels = 1; sb.render_levels = 2
         so.modifiers.move(len(so.modifiers) - 1, 0)
+        # --- upper: D-shaped section on top of the sole, open collar at the heel half
+        for k in range(NS + 1):
+            t = k / NS; y = y0 + (y1 - y0) * t; xc, hw, top = prm[k]
+            hw2 = (hw + W(0.002)) * (0.25 + 0.75 * endr(t))
+            base = spring(t) + SOLE_H * 0.7
+            # height above sole: low toe box -> instep -> collar
+            h = W(0.042) + W(0.058) * min(1.0, max(0.0, (t - 0.06) / 0.46)) ** 0.9
+            h = max(h, top - base + W(0.006)) if t < 0.62 else h
+            h *= (0.45 + 0.55 * endr(t))
+            for j in range(NA):
+                a_ = 2 * math.pi * j / NA
+                cx, cz = math.cos(a_), math.sin(a_)
+                if cz >= 0:   # dome
+                    ex = math.copysign(abs(cx) ** 0.6, cx); z = base + h * (cz ** 0.8)
+                else:         # flat bottom tucked into the sole
+                    ex = math.copysign(abs(cx) ** 0.2, cx); z = base + cz * W(0.004)
+                verts.append((xc + ex * hw2, y, z)); wts.append(wts_at(xc, y, W(0.03)))
+        for k in range(NS):
+            for j in range(NA):
+                a0 = k * NA + j; a1 = k * NA + (j + 1) % NA
+                # ankle opening: drop the top faces of the rear part
+                tk = (k + 0.5) / NS; ang = 2 * math.pi * (j + 0.5) / NA
+                if tk > 0.72 and math.sin(ang) > 0.62:
+                    continue
+                faces.append([a0, a1, a1 + NA, a0 + NA])
+        faces.append(list(range(NA))[::-1])
+        o = _make_obj("Sneaker_" + side, verts, faces, up, bd.rig, wts, bd.body)
+        so2 = o.modifiers.new("Solid", "SOLIDIFY"); so2.thickness = W(0.004); so2.offset = -1.0
+        sb = o.modifiers.new("Sub", "SUBSURF"); sb.levels = 1; sb.render_levels = 2
+        # --- laces: thin bars across the instep
+        lv, lf, lw = [], [], []
+        for n in range(5):
+            t = 0.40 + n * 0.055; k = int(round(t * NS)); y = y0 + (y1 - y0) * t; xc, hw, top = prm[k]
+            vi = [p for p in range(k * NA, k * NA + NA)]
+            ztop = max(verts[p][2] for p in vi) + W(0.003)
+            for dx, dz in ((-1, 0), (1, 0), (1, 1), (-1, 1)):
+                lv.append((xc + dx * hw * 0.45, y, ztop - W(0.004) + dz * W(0.004)))
+            for dx, dz in ((-1, 0), (1, 0), (1, 1), (-1, 1)):
+                lv.append((xc + dx * hw * 0.45, y + W(0.008), ztop - W(0.004) + dz * W(0.004)))
+            b0 = n * 8
+            lf += [[b0, b0 + 1, b0 + 2, b0 + 3], [b0 + 4, b0 + 7, b0 + 6, b0 + 5], [b0, b0 + 4, b0 + 5, b0 + 1],
+                   [b0 + 1, b0 + 5, b0 + 6, b0 + 2], [b0 + 2, b0 + 6, b0 + 7, b0 + 3], [b0 + 3, b0 + 7, b0 + 4, b0]]
+            lw += [wts_at(xc, y, W(0.03))] * 8
+        la = _make_obj("Laces_" + side, lv, lf, lace, bd.rig, lw, bd.body)
+        out["laces_" + side] = la
         out["sneaker_" + side] = o; out["sole_" + side] = so
     return out
