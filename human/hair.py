@@ -15,7 +15,7 @@ def _world_mesh(obj, dg):
     ev.to_mesh_clear(); return V, F
 
 
-def build_hair(scene, body, rig, colliders, n_strands=22000, n_bangs=2800, seed=3):
+def build_hair(scene, body, rig, colliders, n_strands=22000, n_bangs=1700, seed=3):
     rnd = random.Random(seed); np.random.seed(seed)
     dg = bpy.context.evaluated_depsgraph_get()
     V, F = [], []
@@ -54,13 +54,13 @@ def build_hair(scene, body, rig, colliders, n_strands=22000, n_bangs=2800, seed=
     wf_tab = []
     for b0 in bins:
         m = near & (FW > 0.0) & (U >= b0) & (U < b0 + 0.01)
-        wf_tab.append(float(np.percentile(np.abs(S[m]), 98)) + 0.012 if m.sum() > 5 else 0.07)
+        wf_tab.append(float(np.percentile(np.abs(S[m]), 98)) + 0.016 if m.sum() > 5 else 0.07)
     print("face zone u_chin %.3f  half-widths" % u_chin, np.round(wf_tab, 3))
     U_TOP = -0.015
 
     def face_clear(q, part=1.0):
         d = q - c; u = d.dot(up); fw = d.dot(fwd)
-        if fw < -0.01 or u > U_TOP or u < u_chin - 0.035:
+        if fw < -0.035 or u > U_TOP or u < u_chin - 0.035:
             return q
         w = float(np.interp(u, bins + 0.005, wf_tab)); sv = d.dot(side)
         if abs(sv) >= w:
@@ -105,6 +105,8 @@ def build_hair(scene, body, rig, colliders, n_strands=22000, n_bangs=2800, seed=
         q = p + n * margin * 0.5; dd = tang; step = 0.012
         L = 0.0
         while L < length:
+            if q.z < c.z - 0.36 and (q - c).dot(fwd) > -0.04:
+                break                       # don't hang down over the belly
             dq = q - c; steer = Vector((0, 0, 0))
             if dq.dot(fwd) > -0.02 and U_TOP - 0.01 < dq.dot(up) < 0.06 and abs(dq.dot(side)) < 0.08:
                 steer = side * (math.copysign(1.0, dq.dot(side)) if abs(dq.dot(side)) > 0.004 else part) * 0.35
@@ -168,13 +170,13 @@ def build_hair(scene, body, rig, colliders, n_strands=22000, n_bangs=2800, seed=
                 rad = R[k] - np.array(c); rad /= np.linalg.norm(rad) + 1e-9
                 perp = np.cross(tan, rad); perp /= np.linalg.norm(perp) + 1e-9
                 tt = ts[k] / Ltot
-                amp = 0.018 * np.clip((tt - 0.28) / 0.35, 0, 1)
+                amp = 0.024 * np.clip((tt - 0.28) / 0.35, 0, 1)
                 R[k] += perp * amp * math.sin(ts[k] / 0.15 * 2 * math.pi + clump_phase[cl])
-                R[k] += rad * 0.007 * amp / 0.018 * math.cos(ts[k] / 0.15 * 2 * math.pi + clump_phase[cl])
+                R[k] += rad * 0.008 * amp / 0.024 * math.cos(ts[k] / 0.15 * 2 * math.pi + clump_phase[cl])
         tt_ = np.linspace(0, 1, NP)[:, None]
         jit = np.cumsum(np.random.normal(0, 0.0016, (NP, 3)), 0) * tt_
-        if np.random.rand() < 0.03 and cl >= 0 and (Vector(R[0]) - c).dot(fwd) < -0.02:   # flyaway (none at the face)
-            jit += np.cumsum(np.random.normal(0, 0.004, (NP, 3)), 0) * tt_ ** 2
+        if np.random.rand() < 0.008 and cl >= 0 and (Vector(R[0]) - c).dot(fwd) < -0.02:   # flyaway (none at the face)
+            jit += np.cumsum(np.random.normal(0, 0.0025, (NP, 3)), 0) * tt_ ** 2
         R = R + jit
         for k in range(1, NP):
             q = push_out(Vector(R[k]), 0.0035)
@@ -206,10 +208,10 @@ def hair_material():
     try: h.parametrization = "MELANIN"
     except Exception: pass
     ci = nt.nodes.new("ShaderNodeHairInfo")
-    mr = nt.nodes.new("ShaderNodeMapRange"); mr.inputs["To Min"].default_value = 0.76; mr.inputs["To Max"].default_value = 0.58
+    mr = nt.nodes.new("ShaderNodeMapRange"); mr.inputs["To Min"].default_value = 0.64; mr.inputs["To Max"].default_value = 0.44
     nt.links.new(ci.outputs["Intercept"], mr.inputs["Value"])
     nt.links.new(mr.outputs["Result"], h.inputs["Melanin"])
-    h.inputs["Melanin Redness"].default_value = 0.14
+    h.inputs["Melanin Redness"].default_value = 0.12
     h.inputs["Roughness"].default_value = 0.32
     h.inputs["Radial Roughness"].default_value = 0.35
     h.inputs["Coat"].default_value = 0.12

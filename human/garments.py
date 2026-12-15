@@ -432,7 +432,7 @@ def skirt_from_helper(bd, mat):
             a = -math.pi + 2 * math.pi * j / NA
             u = (PLEATS * a / (2 * math.pi)) % 1.0
             saw = (u if u < 0.8 else (1 - u) * 4) - 0.4   # knife pleat profile
-            rr = (R[k, j] + W(0.010)) * (1 + 0.08 * t ** 1.2) + W(0.007 + 0.020 * t) * saw
+            rr = (R[k, j] + W(0.006)) * (1 + 0.08 * t ** 1.2) + W(0.007 + 0.020 * t) * saw
             verts.append((rr * math.cos(a), cy + rr * math.sin(a), z))
             front = max(0.0, -math.sin(a))
             legw = 0.35 * t ** 1.2 * (0.30 + 0.70 * front)
@@ -467,7 +467,7 @@ def skirt_from_helper(bd, mat):
     for k, (z, dr) in enumerate(((waist + W(0.012), 0.004), (waist - W(0.022), 0.008))):
         for j in range(NA):
             a = -math.pi + 2 * math.pi * j / NA
-            rr = R[0, j] + W(0.010) + W(dr)
+            rr = R[0, j] + W(0.005) + W(dr * 0.5)
             bv.append((rr * math.cos(a), cy + rr * math.sin(a), z)); bw.append({"root": 1.0})
     for j in range(NA):
         bf.append([j, (j + 1) % NA, (j + 1) % NA + NA, j + NA])

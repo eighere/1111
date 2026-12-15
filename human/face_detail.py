@@ -98,10 +98,12 @@ def _lower_lip_clip(hd, co, nrm):
         return keep
     dep = zc - zb; cen = ok & (np.abs(xs - xc) < hw * 0.5)
     D = float(np.median(dep[cen])) if cen.any() else 0.008
-    D = min(max(D, 0.005), 0.011)
-    zb_v = zc - D * np.sqrt(np.clip(1 - ((co[:, 0] - xc) / (hw * 1.02)) ** 2, 0, 1))
-    soft = np.clip((co[:, 2] - zb_v) / 0.0006 + 0.5, 0, 1)
+    D = min(max(D * 1.1, 0.006), 0.0115)
+    zb_v = zc - D * np.clip(1 - ((co[:, 0] - xc) / (hw * 1.02)) ** 2, 0, 1) ** 0.75
+    soft = np.clip((co[:, 2] - zb_v) / 0.0016 + 0.5, 0, 1)
     keep = np.where(region, soft, 1.0)
+    lat = np.clip((hw * 1.0 - np.abs(co[:, 0] - xc)) / 0.0015 + 0.5, 0, 1)      # nothing past the mouth corners
+    keep = keep * np.where(np.abs(co[:, 2] - zc) < 0.02, lat, 1.0)
     print("lower-lip border depth below contact (mm):", np.round(dep[ok] * 1000, 1), "-> D", round(D * 1000, 1))
     return keep
 
@@ -179,7 +181,7 @@ def makeup_skin(mat):
         a = nt.nodes.new("ShaderNodeAttribute"); a.attribute_name = n
         if n != "m_lip":
             return a.outputs["Fac"]
-        mr = nt.nodes.new("ShaderNodeMapRange"); mr.inputs["From Min"].default_value = 0.30; mr.inputs["From Max"].default_value = 0.62
+        mr = nt.nodes.new("ShaderNodeMapRange"); mr.inputs["From Min"].default_value = 0.22; mr.inputs["From Max"].default_value = 0.72
         mr.interpolation_type = "SMOOTHSTEP"
         nt.links.new(a.outputs["Fac"], mr.inputs["Value"]); return mr.outputs["Result"]   # crisp vermilion border
     col = b.inputs["Base Color"].links[0].from_socket
@@ -464,7 +466,7 @@ def build_brows(hd, seed=9):
         # Korean straight brow: flatten the arch halfway toward the inner->outer chord, slightly lower the tail
         for B_ in (U, Lo):
             lin = np.linspace(0, 1, len(B_))[:, None] * (B_[-1] - B_[0]) + B_[0]
-            B_[:, 1] = 0.5 * B_[:, 1] + 0.5 * lin[:, 1]
+            B_[:, 1] = 0.2 * B_[:, 1] + 0.8 * lin[:, 1]
         inner3 = hd.lm3(BROW_UP[s][0])[0]; outer3 = hd.lm3(BROW_UP[s][-1])[0]
         if inner3 is None or outer3 is None: continue
         along = (outer3 - inner3).normalized()

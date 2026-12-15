@@ -88,11 +88,11 @@ TDIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vendor", "mpfb"
 FACE_TARGETS = {
     "head/head-oval": 0.35, "head/head-scale-horiz-decr": 0.12, "head/head-fat-decr": 0.25, "head/head-round": 0.0,
     "head/head-scale-vert-decr": 0.12,
-    "chin/chin-width-decr": 0.75, "head/head-invertedtriangular": 0.25, "mouth/mouth-scale-depth-decr": 0.15, "chin/chin-triangle": 0.35, "chin/chin-prominent-incr": 0.15,
-    "chin/chin-bones-decr": 0.35, "chin/chin-height-decr": 0.25,
+    "chin/chin-width-decr": 0.75, "head/head-invertedtriangular": 0.25, "mouth/mouth-scale-depth-decr": 0.3, "chin/chin-triangle": 0.35, "chin/chin-prominent-incr": 0.15,
+    "chin/chin-bones-decr": 0.35, "chin/chin-height-decr": 0.45,
     "cheek/l-cheek-bones-decr": 0.35, "cheek/r-cheek-bones-decr": 0.35, "cheek/l-cheek-inner-incr": 0.0,
     "cheek/r-cheek-inner-incr": 0.0,
-    "eyes/l-eye-scale-incr": 0.8, "eyes/r-eye-scale-incr": 0.8, "eyes/l-eye-height2-incr": 0.15,
+    "eyes/l-eye-scale-incr": 1.0, "eyes/r-eye-scale-incr": 1.0, "eyes/l-eye-height2-incr": 0.15,
     "eyes/r-eye-height2-incr": 0.15, "eyes/l-eye-corner2-down": 0.25, "eyes/r-eye-corner2-down": 0.25,
     "eyes/l-eye-bag-height-incr": 0.55, "eyes/r-eye-bag-height-incr": 0.55, "eyes/l-eye-bag-incr": 0.25,
     "eyes/r-eye-bag-incr": 0.25, "eyes/l-eye-eyefold-up": 0.3, "eyes/r-eye-eyefold-up": 0.3,
@@ -101,10 +101,10 @@ FACE_TARGETS = {
     "nose/nose-scale-horiz-decr": 0.3, "nose/nose-flaring-decr": 0.45, "nose/nose-nostrils-width-decr": 0.35,
     "nose/nose-point-width-decr": 0.45, "nose/nose-hump-decr": 0.3, "nose/nose-point-up": 0.2,
     "nose/nose-scale-vert-decr": 0.25, "nose/nose-width1-decr": 0.2, "nose/nose-trans-up": 0.12,
-    "mouth/mouth-upperlip-volume-incr": 0.55, "mouth/mouth-lowerlip-volume-incr": 0.45,
+    "mouth/mouth-upperlip-volume-incr": 0.35, "mouth/mouth-lowerlip-volume-incr": 0.32,
     "mouth/mouth-cupidsbow-incr": 0.45, "mouth/mouth-scale-horiz-decr": 0.05, "mouth/mouth-angles-up": 0.45,
-    "mouth/mouth-trans-up": 0.28, "mouth/mouth-upperlip-height-incr": 0.25,
-    "expression/units/asian/mouth-corner-puller": 0.18, "expression/units/asian/mouth-compression": 0.25,
+    "mouth/mouth-trans-up": 0.35, "mouth/mouth-upperlip-height-incr": 0.25,
+    "expression/units/asian/mouth-corner-puller": 0.32, "expression/units/asian/mouth-compression": 0.25,
     "expression/units/asian/eye-left-slit": 0.25, "expression/units/asian/eye-right-slit": 0.25,
     "forehead/forehead-scale-vert-decr": 0.25,
 }
@@ -173,6 +173,13 @@ def _anatomy_detail(body, rig):
             for k in (np.argmax(co[band][:, 0]), np.argmin(co[band][:, 0])):
                 mp = co[band][k]
                 disp += np.where(isb, 0.0022 * g(np.linalg.norm(co - mp, axis=1), 0.009), 0)
+    # soften the nipples (no points through the crop top)
+    for sfx in ("L", "R"):
+        bt = np.array(bn["breast." + sfx].tail_local[:])
+        near = isb & (np.linalg.norm(co - bt, axis=1) < 0.09) & (nr[:, 1] < -0.5)
+        if near.any():
+            tip = co[near][np.argmin(co[near][:, 1])]
+            disp -= np.where(isb, 0.0045 * g(np.linalg.norm(co - tip, axis=1), 0.011), 0)
     # suprasternal notch + linea alba
     ca = np.array(bn["clavicle.L"].head_local[:])
     sn = np.array([0.0, 0, ca[2] + 0.012]); r = np.hypot(co[:, 0], co[:, 2] - sn[2])
