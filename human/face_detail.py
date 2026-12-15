@@ -157,7 +157,7 @@ def makeup_skin(mat):
     col = layer(col, attr("m_blush"), (236, 150, 150), 0.38)
     col = layer(col, attr("m_shadow"), (176, 118, 100), 0.42)
     col = layer(col, attr("m_liner"), (48, 30, 24), 0.85)
-    col = layer(col, attr("m_lip"), (214, 98, 104), 0.92)
+    col = layer(col, attr("m_lip"), (212, 92, 96), 0.88)
     nt.links.new(col, b.inputs["Base Color"])
     rough_src = b.inputs["Roughness"].links[0].from_socket
     def rmix(src, mask, val):
@@ -165,9 +165,10 @@ def makeup_skin(mat):
         nt.links.new(mask, mx.inputs["Factor"]); nt.links.new(src, mx.inputs[2]); mx.inputs[3].default_value = val
         return mx.outputs[0]
     r = rmix(rough_src, attr("m_tzone"), 0.30)
-    r = rmix(r, attr("m_lip"), 0.14)
+    r = rmix(r, attr("m_lip"), 0.22)
     nt.links.new(r, b.inputs["Roughness"])
-    nt.links.new(attr("m_lip"), b.inputs["Coat Weight"]); b.inputs["Coat Roughness"].default_value = 0.06
+    cw = nt.nodes.new("ShaderNodeMath"); cw.operation = "MULTIPLY"; cw.inputs[1].default_value = 0.45
+    nt.links.new(attr("m_lip"), cw.inputs[0]); nt.links.new(cw.outputs[0], b.inputs["Coat Weight"]); b.inputs["Coat Roughness"].default_value = 0.14
     # pores: fine voronoi bump on the face, added to the existing bump chain
     tc = nt.nodes.new("ShaderNodeTexCoord")
     vo = nt.nodes.new("ShaderNodeTexVoronoi"); vo.inputs["Scale"].default_value = 2600.0
@@ -207,45 +208,62 @@ def iris_material():
     az = nt.nodes.new("ShaderNodeMath"); az.operation = "ARCTAN2"
     nt.links.new(sep.outputs["X"], az.inputs[0]); nt.links.new(sep.outputs["Z"], az.inputs[1])
     cmb = nt.nodes.new("ShaderNodeCombineXYZ"); nt.links.new(az.outputs[0], cmb.inputs[0]); nt.links.new(ang.outputs[0], cmb.inputs[1])
-    nz = nt.nodes.new("ShaderNodeTexNoise"); nz.inputs["Scale"].default_value = 9.0; nz.inputs["Detail"].default_value = 8
-    mp = nt.nodes.new("ShaderNodeMapping"); mp.inputs["Scale"].default_value = (6.0, 90.0, 1.0)
+    # radial fibres (noise stretched along the radius) + crypts (voronoi) -> brightness modulation inside the iris
+    nz = nt.nodes.new("ShaderNodeTexNoise"); nz.inputs["Scale"].default_value = 1.0; nz.inputs["Detail"].default_value = 12
+    nz.inputs["Roughness"].default_value = 0.7
+    mp = nt.nodes.new("ShaderNodeMapping"); mp.inputs["Scale"].default_value = (14.0, 40.0, 1.0)
     nt.links.new(cmb.outputs[0], mp.inputs["Vector"]); nt.links.new(mp.outputs[0], nz.inputs["Vector"])
-    ramp = nt.nodes.new("ShaderNodeValToRGB"); cr = ramp.color_ramp; cr.interpolation = "EASE"
-    stops = [(0.0, (5, 4, 4)), (0.030, (7, 5, 4)), (0.038, (72, 42, 22)), (0.062, (52, 30, 15)), (0.088, (34, 20, 10)),
-             (0.100, (14, 9, 6)), (0.110, (214, 206, 198)), (0.35, (236, 232, 226)), (1.0, (220, 200, 196))]
+    vo = nt.nodes.new("ShaderNodeTexVoronoi"); vo.feature = "F1"
+    mp2 = nt.nodes.new("ShaderNodeMapping"); mp2.inputs["Scale"].default_value = (5.0, 160.0, 1.0)
+    nt.links.new(cmb.outputs[0], mp2.inputs["Vector"]); nt.links.new(mp2.outputs[0], vo.inputs["Vector"])
+    ramp = nt.nodes.new("ShaderNodeValToRGB"); cr = ramp.color_ramp; cr.interpolation = "LINEAR"
+    stops = [(0.0, (2, 2, 2)), (0.034, (2, 2, 2)), (0.040, (92, 58, 30)), (0.062, (70, 42, 22)), (0.085, (48, 28, 14)),
+             (0.098, (22, 13, 8)), (0.106, (30, 22, 18)), (0.118, (222, 214, 206)), (0.35, (238, 234, 228)), (1.0, (222, 204, 200))]
     cr.elements[0].position, cr.elements[0].color = stops[0][0], srgb(*stops[0][1])
     cr.elements[1].position, cr.elements[1].color = stops[-1][0], srgb(*stops[-1][1])
-    for p, c in stops[1:-1]:
-        e = cr.elements.new(p); e.color = srgb(*c)
-    # fibre modulation only inside the iris
-    add = nt.nodes.new("ShaderNodeMath"); add.operation = "MULTIPLY_ADD"
-    nt.links.new(nz.outputs["Fac"], add.inputs[0]); add.inputs[1].default_value = 0.022; add.inputs[2].default_value = -0.011
-    irism = nt.nodes.new("ShaderNodeMapRange"); irism.inputs["From Min"].default_value = 0.095; irism.inputs["From Max"].default_value = 0.108
+    for p_, c_ in stops[1:-1]:
+        e = cr.elements.new(p_); e.color = srgb(*c_)
+    nt.links.new(ang.outputs[0], ramp.inputs["Fac"])
+    irism = nt.nodes.new("ShaderNodeMapRange"); irism.inputs["From Min"].default_value = 0.096; irism.inputs["From Max"].default_value = 0.104
     irism.inputs["To Min"].default_value = 1.0; irism.inputs["To Max"].default_value = 0.0
     nt.links.new(ang.outputs[0], irism.inputs["Value"])
-    mod = nt.nodes.new("ShaderNodeMath"); mod.operation = "MULTIPLY"
-    nt.links.new(add.outputs[0], mod.inputs[0]); nt.links.new(irism.outputs["Result"], mod.inputs[1])
-    fin = nt.nodes.new("ShaderNodeMath"); fin.operation = "ADD"
-    nt.links.new(ang.outputs[0], fin.inputs[0]); nt.links.new(mod.outputs[0], fin.inputs[1])
-    nt.links.new(fin.outputs[0], ramp.inputs["Fac"]); nt.links.new(ramp.outputs["Color"], b.inputs["Base Color"])
-    b.inputs["Roughness"].default_value = 0.35
-    b.inputs["Subsurface Weight"].default_value = 0.15; b.inputs["Subsurface Radius"].default_value = (1.0, 0.4, 0.3)
+    pupm = nt.nodes.new("ShaderNodeMapRange"); pupm.inputs["From Min"].default_value = 0.034; pupm.inputs["From Max"].default_value = 0.040
+    nt.links.new(ang.outputs[0], pupm.inputs["Value"])
+    fib = nt.nodes.new("ShaderNodeMapRange"); fib.inputs["From Min"].default_value = 0.3; fib.inputs["From Max"].default_value = 0.7
+    fib.inputs["To Min"].default_value = 0.45; fib.inputs["To Max"].default_value = 1.6
+    nt.links.new(nz.outputs["Fac"], fib.inputs["Value"])
+    cry = nt.nodes.new("ShaderNodeMapRange"); cry.inputs["From Min"].default_value = 0.0; cry.inputs["From Max"].default_value = 0.35
+    cry.inputs["To Min"].default_value = 0.55; cry.inputs["To Max"].default_value = 1.0
+    nt.links.new(vo.outputs["Distance"], cry.inputs["Value"])
+    mod = nt.nodes.new("ShaderNodeMath"); mod.operation = "MULTIPLY"; nt.links.new(fib.outputs[0], mod.inputs[0]); nt.links.new(cry.outputs[0], mod.inputs[1])
+    msk = nt.nodes.new("ShaderNodeMath"); msk.operation = "MULTIPLY"; nt.links.new(irism.outputs[0], msk.inputs[0]); nt.links.new(pupm.outputs[0], msk.inputs[1])
+    one = nt.nodes.new("ShaderNodeMix"); one.data_type = "FLOAT"
+    nt.links.new(msk.outputs[0], one.inputs["Factor"]); one.inputs[2].default_value = 1.0; nt.links.new(mod.outputs[0], one.inputs[3])
+    mul = nt.nodes.new("ShaderNodeMix"); mul.data_type = "RGBA"; mul.blend_type = "MULTIPLY"; mul.inputs["Factor"].default_value = 1.0
+    nt.links.new(ramp.outputs["Color"], mul.inputs[6])
+    cv = nt.nodes.new("ShaderNodeCombineColor"); [nt.links.new(one.outputs[0], cv.inputs[i]) for i in range(3)]
+    nt.links.new(cv.outputs[0], mul.inputs[7])
+    nt.links.new(mul.outputs[2], b.inputs["Base Color"])
+    b.inputs["Roughness"].default_value = 0.45
+    b.inputs["Subsurface Weight"].default_value = 0.0; b.inputs["Subsurface Radius"].default_value = (1.0, 0.4, 0.3)
     b.inputs["Subsurface Scale"].default_value = 0.002
     return m
 
 
 def cornea_material():
+    """wet cornea: Fresnel(IOR 1.376)-weighted mirror gloss over a transparent surface (no refraction through the open
+    cap -> no milky iris); iris depth comes from the recessed, flattened iris geometry under it."""
     m = bpy.data.materials.new("Cornea"); m.use_nodes = True
     nt = m.node_tree; nt.nodes.clear()
     out = nt.nodes.new("ShaderNodeOutputMaterial")
-    g = nt.nodes.new("ShaderNodeBsdfPrincipled")
-    g.inputs["Transmission Weight"].default_value = 1.0; g.inputs["IOR"].default_value = 1.376
-    g.inputs["Roughness"].default_value = 0.0; g.inputs["Base Color"].default_value = (1, 1, 1, 1)
+    fr = nt.nodes.new("ShaderNodeFresnel"); fr.inputs["IOR"].default_value = 1.376
+    gl = nt.nodes.new("ShaderNodeBsdfGlossy"); gl.inputs["Roughness"].default_value = 0.0
     tr = nt.nodes.new("ShaderNodeBsdfTransparent")
-    lp = nt.nodes.new("ShaderNodeLightPath")
     ms = nt.nodes.new("ShaderNodeMixShader")
-    nt.links.new(lp.outputs["Is Shadow Ray"], ms.inputs["Fac"]); nt.links.new(g.outputs[0], ms.inputs[1]); nt.links.new(tr.outputs[0], ms.inputs[2])
-    nt.links.new(ms.outputs[0], out.inputs["Surface"])
+    nt.links.new(fr.outputs[0], ms.inputs["Fac"]); nt.links.new(tr.outputs[0], ms.inputs[1]); nt.links.new(gl.outputs[0], ms.inputs[2])
+    lp = nt.nodes.new("ShaderNodeLightPath"); ms2 = nt.nodes.new("ShaderNodeMixShader"); tr2 = nt.nodes.new("ShaderNodeBsdfTransparent")
+    nt.links.new(lp.outputs["Is Shadow Ray"], ms2.inputs["Fac"]); nt.links.new(ms.outputs[0], ms2.inputs[1]); nt.links.new(tr2.outputs[0], ms2.inputs[2])
+    nt.links.new(ms2.outputs[0], out.inputs["Surface"])
     return m
 
 
@@ -268,18 +286,20 @@ def build_eyes(hd, parts):
         c, r = _eye_center(hd.body, grp)
         bpy.ops.mesh.primitive_uv_sphere_add(segments=64, ring_count=48, radius=r * 0.985, location=c)
         eb = bpy.context.active_object; eb.name = "EyeBall_" + s
+        eb.data.transform(Matrix.Rotation(math.radians(90), 4, "X"))   # poles on the gaze axis -> circular rings
         # flatten the iris region slightly (anterior chamber depth under the cornea)
         for v in eb.data.vertices:
             d = v.co.normalized(); th = math.acos(max(-1, min(1, -d.y)))
             if th < math.radians(19):
                 v.co = d * (r * 0.985) * (math.cos(math.radians(19)) / max(math.cos(th), 1e-3))
         eb.data.materials.append(im)
-        bpy.ops.mesh.primitive_uv_sphere_add(segments=64, ring_count=48, radius=r, location=c)
+        bpy.ops.mesh.primitive_uv_sphere_add(segments=64, ring_count=64, radius=r, location=c)
         co_ = bpy.context.active_object; co_.name = "Cornea_" + s
+        co_.data.transform(Matrix.Rotation(math.radians(90), 4, "X"))
         for v in co_.data.vertices:
             d = v.co.normalized(); th = math.acos(max(-1, min(1, -d.y)))
             bulge = 0.06 * max(0.0, 1 - th / math.radians(24)) ** 1.6
-            v.co = d * r * (1.003 + bulge)
+            v.co = d * r * (0.992 + bulge)
         bm = bmesh.new(); bm.from_mesh(co_.data)
         bmesh.ops.delete(bm, geom=[v for v in bm.verts if math.acos(max(-1, min(1, -v.co.normalized().y))) > math.radians(30)], context="VERTS")
         bm.to_mesh(co_.data); bm.free()

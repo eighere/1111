@@ -16,14 +16,12 @@ def smooth(x):
 
 def build_subject(scene):
     from mpfb_boot import HumanService  # noqa: boots MPFB
-    import body as B, garments as GA, rig_anim as RA, hair as HR, face_project as FP, bag as BG
+    import body as B, garments as GA, rig_anim as RA, hair as HR, bag as BG
     from PIL import Image
-    b, rig, _ = B.build_body(scene); bpy.context.view_layer.update()
-    rl = json.load(open(os.path.join(C.BUILD, "render_lm.json")))["pts"]
-    pl = json.load(open(os.path.join(C.BUILD, "photo_lm.json")))["pts"]
-    FP.project_face(scene, b, rig, rl, pl, Image.open(C.SUBJECT_IMG).size, json.load(open(os.path.join(C.BUILD, "head_cam.json"))))
-    FP.add_photo_to_material(b.data.materials[0], C.SUBJECT_IMG)
-    FP.add_photo_to_material(bpy.data.materials["Eye"], C.SUBJECT_IMG)
+    b, rig, parts = B.build_body(scene); bpy.context.view_layer.update()
+    import face_detail as FD
+    FD.build_face_detail(scene, b, rig, parts, json.load(open(os.path.join(C.BUILD, "render_lm.json")))["pts"],
+                         json.load(open(os.path.join(C.BUILD, "head_cam.json"))))
     g = GA.build_garments(b, rig)
     BG.build_bag(scene, b, rig, g["jacket"])
     BG.build_earrings(scene, b, rig)

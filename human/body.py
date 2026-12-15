@@ -85,7 +85,7 @@ FACE_TARGETS = {
     "chin/chin-bones-decr": 0.35, "chin/chin-height-decr": 0.10,
     "cheek/l-cheek-bones-decr": 0.35, "cheek/r-cheek-bones-decr": 0.35,
     "cheek/l-cheek-volume-decr": 0.25, "cheek/r-cheek-volume-decr": 0.25,
-    "eyes/l-eye-scale-incr": 0.35, "eyes/r-eye-scale-incr": 0.35,
+    "eyes/l-eye-scale-incr": 0.5, "eyes/r-eye-scale-incr": 0.5,
     "eyes/l-eye-height2-incr": 0.35, "eyes/r-eye-height2-incr": 0.35,
     "eyes/l-eye-corner2-down": 0.25, "eyes/r-eye-corner2-down": 0.25,
     "eyes/l-eye-bag-height-incr": 0.35, "eyes/r-eye-bag-height-incr": 0.35,
@@ -96,7 +96,7 @@ FACE_TARGETS = {
     "nose/nose-point-width-decr": 0.45, "nose/nose-hump-decr": 0.30, "nose/nose-point-up": 0.20,
     "nose/nose-scale-vert-decr": 0.10, "nose/nose-width1-decr": 0.2,
     "mouth/mouth-upperlip-volume-incr": 0.35, "mouth/mouth-lowerlip-volume-incr": 0.45,
-    "mouth/mouth-cupidsbow-incr": 0.45, "mouth/mouth-scale-horiz-decr": 0.10, "mouth/mouth-angles-up": 0.45,
+    "mouth/mouth-cupidsbow-incr": 0.45, "mouth/mouth-scale-horiz-decr": 0.25, "mouth/mouth-angles-up": 0.45,
     "expression/units/asian/mouth-corner-puller": 0.28, "expression/units/asian/mouth-elevation": 0.05,
 }
 # body: slim, small waist, natural hip line, slender arms, long straight legs, slim long neck
