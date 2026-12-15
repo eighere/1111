@@ -134,7 +134,7 @@ def setup(scene, rig):
     bpy.context.view_layer.update()
     W = lambda v: Vector(v)
     arm = {}
-    for sfx, bone_par, hand_w, pole_w in (("R", "root", (-0.172, -0.012, 1.015), (-0.48, 0.22, 1.14)),
+    for sfx, bone_par, hand_w, pole_w in (("R", "root", (-0.172, -0.012, 1.015), (-0.56, 0.06, 1.12)),
                                           ("L", "spine01", (0.095, -0.150, 1.215), (0.30, 0.12, 0.92))):
         tgt = _empty("IK_hand_" + sfx, scene); pole = _empty("Pole_elbow_" + sfx, scene)
         for e, w in ((tgt, hand_w), (pole, pole_w)):

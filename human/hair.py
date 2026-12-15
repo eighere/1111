@@ -58,14 +58,22 @@ def build_hair(scene, body, rig, colliders, n_strands=22000, n_bangs=1700, seed=
     print("face zone u_chin %.3f  half-widths" % u_chin, np.round(wf_tab, 3))
     U_TOP = -0.015
 
-    def face_clear(q, part=1.0):
+    def face_clear(q, part=1.0, st=None):
+        # st: per-strand sticky side, so consecutive points never flip sides (no strands across the face)
         d = q - c; u = d.dot(up); fw = d.dot(fwd)
         if fw < -0.035 or u > U_TOP or u < u_chin - 0.035:
             return q
         w = float(np.interp(u, bins + 0.005, wf_tab)); sv = d.dot(side)
         if abs(sv) >= w:
+            if st is not None and st[0] is None:
+                st[0] = math.copysign(1.0, sv)
             return q
-        sg = math.copysign(1.0, sv) if abs(sv) > 0.004 else part
+        if st is not None and st[0] is not None:
+            sg = st[0]
+        else:
+            sg = math.copysign(1.0, sv) if abs(sv) > 0.004 else part
+            if st is not None:
+                st[0] = sg
         return q + side * (sg * w - sv)
 
     def sample_root():
@@ -103,7 +111,7 @@ def build_hair(scene, body, rig, colliders, n_strands=22000, n_bangs=1700, seed=
         front_bias = 1.0 if (fw > -0.035 and abs(s) > 0.03) else 0.0
         pts = [p + n * 0.001]
         q = p + n * margin * 0.5; dd = tang; step = 0.012
-        L = 0.0
+        L = 0.0; st = [None]
         while L < length:
             if q.z < c.z - 0.36 and (q - c).dot(fwd) > -0.04:
                 break                       # don't hang down over the belly
@@ -111,7 +119,7 @@ def build_hair(scene, body, rig, colliders, n_strands=22000, n_bangs=1700, seed=
             if dq.dot(fwd) > -0.02 and U_TOP - 0.01 < dq.dot(up) < 0.06 and abs(dq.dot(side)) < 0.08:
                 steer = side * (math.copysign(1.0, dq.dot(side)) if abs(dq.dot(side)) > 0.004 else part) * 0.35
             dd = (dd * 0.8 + G * 0.2 + steer + fwd * 0.04 * front_bias * (q.z < c.z - 0.08)).normalized()
-            q = q + dd * step; q = face_clear(push_out(q, margin), part)
+            q = q + dd * step; q = face_clear(push_out(q, margin), part, st)
             dd = (q - pts[-1]).normalized() if (q - pts[-1]).length > 1e-6 else dd
             pts.append(q.copy()); L += step
         strands.append((pts, int(gtree.query(tuple(p))[1]), margin, part))
@@ -178,9 +186,10 @@ def build_hair(scene, body, rig, colliders, n_strands=22000, n_bangs=1700, seed=
         if np.random.rand() < 0.008 and cl >= 0 and (Vector(R[0]) - c).dot(fwd) < -0.02:   # flyaway (none at the face)
             jit += np.cumsum(np.random.normal(0, 0.0025, (NP, 3)), 0) * tt_ ** 2
         R = R + jit
+        st = [None]
         for k in range(1, NP):
             q = push_out(Vector(R[k]), 0.0035)
-            R[k] = tuple(face_clear(q, prt) if cl >= 0 else q)
+            R[k] = tuple(face_clear(q, prt, st) if cl >= 0 else q)
         out.append(R)
     # curves datablock
     cv = bpy.data.hair_curves.new("Hair")
