@@ -1,0 +1,13 @@
+.venv
+.venv_mp
+vendor/
+__pycache__/
+build/*
+!build/photo_lm.json
+!build/render_lm.json
+!build/head_cam.json
+!build/qa_sheet.png
+!build/review/
+build/review/*/*.png
+!build/review/*/sheet.png
+!build/review/*/motion_strip.png

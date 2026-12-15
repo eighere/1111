@@ -1,0 +1,405 @@
+"""Garments built as offset shells of the body's own faces (so every garment vertex inherits the body's
+skin weights exactly), plus a pleated mini skirt from the base-mesh skirt helper, sneakers, and the shoulder bag."""
+import math
+import numpy as np
+import bpy
+import bmesh
+from mathutils import Vector, Matrix
+from body import srgb
+
+ARM_BONES = ("shoulder01", "upperarm", "lowerarm", "wrist", "finger", "metacarpal")
+HAND_BONES = ("wrist", "finger", "metacarpal")
+
+
+class BodyData:
+    """rest-pose (shape-key mix) geometry of the body in rig space + per-vertex bone weights."""
+
+    def __init__(self, body, rig):
+        self.body, self.rig = body, rig
+        me = body.data
+        mix = body.shape_key_add(name="__mix", from_mix=True)
+        self.co = np.array([p.co[:] for p in mix.data])
+        body.shape_key_remove(mix)
+        tmp = bpy.data.meshes.new("tmp"); tmp.from_pydata(self.co.tolist(), [], [list(p.vertices) for p in me.polygons]); tmp.update()
+        self.vn = np.array([v.normal[:] for v in tmp.vertices])
+        self.fcent = np.array([p.center[:] for p in tmp.polygons]); self.fn = np.array([p.normal[:] for p in tmp.polygons])
+        bpy.data.meshes.remove(tmp)
+        self.faces = [list(p.vertices) for p in me.polygons]
+        self.s = rig.scale[0]  # rig-space -> world scale
+        names = [g.name for g in body.vertex_groups]
+        self.gnames = names
+        self.w = {}  # vertex -> {group: weight}
+        for v in me.vertices:
+            self.w[v.index] = {names[g.group]: g.weight for g in v.groups}
+        bodyg = body.vertex_groups["body"].index
+        self.is_body = np.array([any(g.group == bodyg for g in v.groups) for v in me.vertices])
+        self.skirt = np.array([any(names[g.group] == "helper-skirt" for g in v.groups) for v in me.vertices])
+
+    def wsum(self, vi, prefixes):
+        return sum(w for g, w in self.w[vi].items() if g.startswith(prefixes))
+
+    def face_w(self, fi, prefixes):
+        vs = self.faces[fi]
+        return sum(self.wsum(v, prefixes) for v in vs) / len(vs)
+
+    def W(self, z):  # world metres -> rig space
+        return z / self.s
+
+
+def _make_obj(name, verts, faces, mat, rig, weights, parent_body):
+    me = bpy.data.meshes.new(name); me.from_pydata(verts, [], faces); me.update()
+    for p in me.polygons: p.use_smooth = True
+    me.materials.append(mat)
+    o = bpy.data.objects.new(name, me)
+    bpy.context.scene.collection.objects.link(o)
+    o.parent = rig
+    groups = {}
+    for i, wd in enumerate(weights):
+        for g, w in wd.items():
+            if g.startswith(("helper", "joint", "body", "Left", "Right", "Mid", "Helper", "Joint")) or w <= 0:
+                continue
+            if g not in groups:
+                groups[g] = o.vertex_groups.new(name=g)
+            groups[g].add([i], w, "REPLACE")
+    am = o.modifiers.new("Armature", "ARMATURE"); am.object = rig
+    return o
+
+
+def shell(bd, name, face_ok, offset, thickness, mat, subsurf=1, smooth=0, cuts=(), fcut=None):
+    sel = [fi for fi in range(len(bd.faces)) if bd.is_body[bd.faces[fi]].all() and face_ok(fi)]
+    vids = sorted({v for fi in sel for v in bd.faces[fi]})
+    remap = {v: i for i, v in enumerate(vids)}
+    verts = [(bd.co[v] + bd.vn[v] * offset).tolist() for v in vids]
+    faces = [[remap[v] for v in bd.faces[fi]] for fi in sel]
+    o = _make_obj(name, verts, faces, mat, bd.rig, [bd.w[v] for v in vids], bd.body)
+    if cuts:
+        _bisect(o, cuts)
+    if fcut is not None:
+        _iso_cut(o, fcut)
+        vids = [v for v in vids if fcut(bd.co[v], bd.w[v]) < 0]
+    if smooth:
+        pin = o.vertex_groups.new(name="smooth_pin")
+        bm = bmesh.new(); bm.from_mesh(o.data)
+        dist = {v.index: (0 if v.is_boundary else 99) for v in bm.verts}
+        for _ in range(3):
+            for e in bm.edges:
+                a, b = e.verts
+                d = min(dist[a.index], dist[b.index] + 1); dist[a.index] = d
+                d = min(dist[b.index], dist[a.index] + 1); dist[b.index] = d
+        bm.free()
+        for i, d in dist.items():
+            pin.add([i], min(1.0, d / 3.0), "REPLACE")
+        sm = o.modifiers.new("Smooth", "SMOOTH"); sm.factor = 0.6; sm.iterations = smooth; sm.vertex_group = "smooth_pin"
+        o.modifiers.move(len(o.modifiers) - 1, 0)
+    if thickness:
+        so = o.modifiers.new("Solid", "SOLIDIFY"); so.thickness = thickness; so.offset = 1.0
+        o.modifiers.move(len(o.modifiers) - 1, 0)
+    if subsurf:
+        sb = o.modifiers.new("Sub", "SUBSURF"); sb.levels = 1; sb.render_levels = subsurf
+        o.modifiers.move(len(o.modifiers) - 1, 1 if thickness else 0)
+    o["src_verts"] = len(vids)
+    return o, set(vids)
+
+
+def fabric(name, rgb, rough=0.8, sheen=0.3, scale=900, bump=0.25, weave=True):
+    m = bpy.data.materials.new(name); m.use_nodes = True
+    nt = m.node_tree; b = nt.nodes["Principled BSDF"]
+    b.inputs["Base Color"].default_value = srgb(*rgb); b.inputs["Roughness"].default_value = rough
+    b.inputs["Sheen Weight"].default_value = sheen; b.inputs["Sheen Tint"].default_value = srgb(*[min(255, c + 40) for c in rgb])
+    b.inputs["Specular IOR Level"].default_value = 0.3
+    tc = nt.nodes.new("ShaderNodeTexCoord")
+    if weave:
+        wv = nt.nodes.new("ShaderNodeTexWave"); wv.inputs["Scale"].default_value = scale; wv.wave_type = "BANDS"
+        wv.inputs["Distortion"].default_value = 2.0; nt.links.new(tc.outputs["Object"], wv.inputs["Vector"])
+        src = wv.outputs["Fac"]
+    else:
+        nz = nt.nodes.new("ShaderNodeTexNoise"); nz.inputs["Scale"].default_value = scale; nt.links.new(tc.outputs["Object"], nz.inputs["Vector"])
+        src = nz.outputs["Fac"]
+    bp = nt.nodes.new("ShaderNodeBump"); bp.inputs["Strength"].default_value = bump; bp.inputs["Distance"].default_value = 0.0005
+    nt.links.new(src, bp.inputs["Height"]); nt.links.new(bp.outputs["Normal"], b.inputs["Normal"])
+    nz2 = nt.nodes.new("ShaderNodeTexNoise"); nz2.inputs["Scale"].default_value = 40; nt.links.new(tc.outputs["Object"], nz2.inputs["Vector"])
+    ramp = nt.nodes.new("ShaderNodeValToRGB")
+    ramp.color_ramp.elements[0].color = srgb(*[int(c * 0.9) for c in rgb]); ramp.color_ramp.elements[1].color = srgb(*[min(255, int(c * 1.06)) for c in rgb])
+    nt.links.new(nz2.outputs["Fac"], ramp.inputs["Fac"]); nt.links.new(ramp.outputs["Color"], b.inputs["Base Color"])
+    return m
+
+
+def build_garments(body, rig):
+    bd = BodyData(body, rig)
+    W = bd.W
+    co, fc, fn = bd.co, bd.fcent, bd.fn
+    mats = {
+        "top": fabric("TopCotton", (236, 234, 228), rough=0.7, sheen=0.2, scale=1400, bump=0.12),
+        "jacket": fabric("JacketFleece", (150, 150, 152), rough=0.9, sheen=0.5, scale=300, bump=0.35, weave=False),
+        "skirt": fabric("SkirtWool", (66, 68, 74), rough=0.85, sheen=0.25, scale=700, bump=0.2),
+    }
+    out = {}
+    # --- crop top (strapless sweetheart bustier): smooth implicit edges
+    def top_ok(fi):
+        x, y, z = fc[fi]
+        if bd.face_w(fi, ARM_BONES) > 0.25 or bd.face_w(fi, ("neck", "head")) > 0.2:
+            return False
+        return W(1.09) < z < W(1.31)
+    def top_f(c, wd):
+        x, y, z = c[0] * bd.s, c[1] * bd.s, c[2] * bd.s
+        fr = min(1.0, max(0.0, -y / 0.06 + 0.5))
+        ztop = 1.262 + 0.012 * math.exp(-((abs(x) - 0.068) / 0.035) ** 2) - 0.034 * math.exp(-(x / 0.024) ** 2)
+        ztop = ztop * fr + 1.245 * (1 - fr)
+        return max(1.122 - z, z - ztop)
+    out["top"], top_v = shell(bd, "CropTop", top_ok, 0.006, 0.0025, mats["top"], smooth=10, fcut=top_f)
+    # --- cropped zip jacket: torso + sleeves, open front, stand collar
+    def jacket_ok(fi):
+        x, y, z = fc[fi]
+        arm = bd.face_w(fi, ARM_BONES); hand = bd.face_w(fi, HAND_BONES)
+        if hand > 0.35 or bd.face_w(fi, ("head",)) > 0.1:
+            return False
+        if arm > 0.35:
+            return True
+        return W(1.07) < z < W(1.47)
+    def jk_f(c, wd):
+        x, y, z = c[0] * bd.s, c[1] * bd.s, c[2] * bd.s
+        arm = sum(w for k, w in wd.items() if k.startswith(ARM_BONES))
+        if arm > 0.5:
+            return -1.0
+        t = min(1.0, max(0.0, (z - 1.20) / 0.22)); t = t * t * (3 - 2 * t)
+        opening = 0.076 - 0.026 * t
+        f_open = (opening - abs(x)) if y < -0.02 else -1.0
+        bk = min(1.0, max(0.0, y / 0.05 + 0.5))
+        f_col = z - (1.432 + 0.03 * bk)
+        f_hem = 1.095 - z
+        return max(f_open, f_col, f_hem)
+    out["jacket"], jk_v = shell(bd, "Jacket", jacket_ok, 0.012, 0.004, mats["jacket"], smooth=8, fcut=jk_f)
+    # --- pleated mini skirt from the skirt helper
+    out["skirt"] = skirt_from_helper(bd, mats["skirt"])
+    # --- sneakers
+    out.update(sneakers(bd))
+    # hide body skin fully covered by clothes (prevents poke-through when deforming)
+    hide = set()
+    hide |= {v for v in _interior(bd, top_v, 1) if co[v][2] > W(1.15)}
+    jk_safe = {v for v in jk_v if co[v][2] > W(1.12) and co[v][2] < W(1.38) and not (co[v][1] < 0 and abs(co[v][0]) < W(0.11))}
+    hide |= _interior(bd, jk_safe, 2)
+    zs = co[:, 2]
+    hide |= {i for i in range(len(co)) if bd.is_body[i] and W(0.80) < zs[i] < W(0.905) and abs(co[i][0]) < W(0.2) and bd.wsum(i, ARM_BONES) < 0.1}
+    hide |= {i for i in range(len(co)) if bd.is_body[i] and zs[i] < W(0.045)}
+    g = body.vertex_groups["body"]
+    g.remove(list(hide))
+    print("garments:", {k: len(v.data.vertices) for k, v in out.items() if hasattr(v, "data") and hasattr(v.data, "vertices")}, "hidden skin verts", len(hide))
+    return out
+
+
+def _bisect(o, cuts):
+    """cuts: list of (plane_co, plane_no, face_filter(center)->bool). Removes geometry on +normal side."""
+    bm = bmesh.new(); bm.from_mesh(o.data)
+    dl = bm.verts.layers.deform.verify()
+    for co, no, flt in cuts:
+        geom = [f for f in bm.faces if flt(f.calc_center_median())]
+        gv = {v for f in geom for v in f.verts}; ge = {e for f in geom for e in f.edges}
+        if not geom:
+            continue
+        res = bmesh.ops.bisect_plane(bm, geom=list(gv) + list(ge) + geom, plane_co=co, plane_no=no, clear_outer=True)
+        # new verts: copy deform weights from an edge neighbour
+        for v in bm.verts:
+            if not v[dl] and v.link_edges:
+                for e in v.link_edges:
+                    ov = e.other_vert(v)
+                    if ov[dl]:
+                        for k, w in ov[dl].items():
+                            v[dl][k] = w
+                        break
+    bm.to_mesh(o.data); bm.free()
+
+
+def _iso_cut(o, fcut, subdiv=2):
+    """subdivide, then cut along the zero set of fcut(rest_co, weights) (positive side removed): the plane-bisect
+    trick is run in 'f-space' while the real positions ride along in a float-vector layer."""
+    bm = bmesh.new(); bm.from_mesh(o.data)
+    dl = bm.verts.layers.deform.verify()
+    names = {g.index: g.name for g in o.vertex_groups}
+    for _ in range(subdiv):
+        bmesh.ops.subdivide_edges(bm, edges=list(bm.edges), cuts=1, use_grid_fill=True, smooth=0.5)
+    org = bm.verts.layers.float_vector.new("orig")
+    M = o.matrix_world  # rig-space data -> the fcut works in rig space (same as bd.co)
+    for v in bm.verts:
+        v[org] = v.co.copy()
+        wd = {names[k]: w for k, w in v[dl].items()}
+        v.co = Vector((fcut(np.array(v.co), wd), 0.0, 0.0))
+    bmesh.ops.bisect_plane(bm, geom=list(bm.verts) + list(bm.edges) + list(bm.faces), plane_co=(0, 0, 0), plane_no=(1, 0, 0), clear_outer=True)
+    for v in bm.verts:
+        v.co = v[org]
+        if not v[dl] and v.link_edges:
+            for e in v.link_edges:
+                ov = e.other_vert(v)
+                if ov[dl]:
+                    for k, w in ov[dl].items(): v[dl][k] = w
+                    break
+    bm.verts.layers.float_vector.remove(org)
+    loose = [v for v in bm.verts if not v.link_faces]
+    bmesh.ops.delete(bm, geom=loose, context="VERTS")
+    bm.to_mesh(o.data); bm.free()
+    for p in o.data.polygons: p.use_smooth = True
+
+
+def _interior(bd, vset, rings):
+    """vertices of vset not on the selection boundary (shrunk by 'rings')."""
+    inner = set(vset)
+    for _ in range(rings + 1):
+        border = set()
+        for f in bd.faces:
+            if any(v in inner for v in f) and not all(v in inner for v in f):
+                border |= set(f)
+        inner -= border
+    return inner
+
+
+def skirt_from_helper(bd, mat):
+    """pleated mini skirt: cross-section = body hull (no arms) per height, made monotonic so it flares."""
+    W = bd.W
+    co = bd.co
+    torso = np.array([bd.is_body[i] and bd.wsum(i, ARM_BONES) < 0.05 for i in range(len(co))])
+    P = co[torso]
+    waist, hem = W(0.93), W(0.625)
+    cy = float(np.mean(P[(P[:, 2] > hem) & (P[:, 2] < waist)][:, 1]))
+    NA, NZ, PLEATS = 128, 16, 26
+    ang = np.arctan2(P[:, 1] - cy, P[:, 0]); rad = np.hypot(P[:, 0], P[:, 1] - cy)
+    R = np.zeros((NZ + 1, NA))
+    from scipy.spatial import ConvexHull
+    A = np.array([-math.pi + 2 * math.pi * j / NA for j in range(NA)])
+    D = np.stack([np.cos(A), np.sin(A)], 1)
+    for k in range(NZ + 1):
+        z = waist - (waist - hem) * k / NZ
+        band = np.abs(P[:, 2] - z) < W(0.02)
+        Q = np.stack([P[band, 0], P[band, 1] - cy], 1)
+        hull = Q[ConvexHull(Q).vertices]
+        E0, E1 = hull, np.roll(hull, -1, 0)
+        for j in range(NA):  # ray from centre vs hull edges
+            d = D[j]; best = 0.0
+            for p0, p1 in zip(E0, E1):
+                e = p1 - p0; den = d[0] * (-e[1]) - d[1] * (-e[0])
+                if abs(den) < 1e-12: continue
+                tt = (p0[0] * (-e[1]) - p0[1] * (-e[0])) / den
+                uu = (d[0] * p0[1] - d[1] * p0[0]) / den
+                if tt > 0 and 0 <= uu <= 1: best = max(best, tt)
+            R[k, j] = best
+    for j in range(NA):  # fill gaps and enforce flare (non-decreasing downwards)
+        for k in range(1, NZ + 1):
+            R[k, j] = max(R[k, j], R[k - 1, j])
+    R = np.maximum(R, 1e-3)
+    from scipy.ndimage import uniform_filter1d
+    R = uniform_filter1d(R, 9, axis=1, mode="wrap")
+    verts, faces, weights = [], [], []
+    for k in range(NZ + 1):
+        z = waist - (waist - hem) * k / NZ
+        t = k / NZ
+        for j in range(NA):
+            a = -math.pi + 2 * math.pi * j / NA
+            u = (PLEATS * a / (2 * math.pi)) % 1.0
+            saw = (u if u < 0.8 else (1 - u) * 4) - 0.4   # knife pleat profile
+            rr = (R[k, j] + W(0.010)) * (1 + 0.08 * t ** 1.2) + W(0.004 + 0.014 * t) * saw
+            verts.append((rr * math.cos(a), cy + rr * math.sin(a), z))
+            front = max(0.0, -math.sin(a))
+            legw = 0.68 * t ** 1.2 * (0.30 + 0.70 * front)
+            fl = min(1.0, max(0.0, 0.5 + math.cos(a) * 1.4)); fr = 1.0 - fl
+            wd = {"root": 1 - legw}
+            for side, fs in (("L", fl), ("R", fr)):
+                if fs > 0:
+                    wd[f"upperleg01.{side}"] = legw * fs * 0.3
+                    wd[f"upperleg02.{side}"] = legw * fs * 0.7
+            weights.append(wd)
+    for k in range(NZ):
+        for j in range(NA):
+            a0 = k * NA + j; a1 = k * NA + (j + 1) % NA
+            faces.append([a0, a1, a1 + NA, a0 + NA])
+    o = _make_obj("Skirt", verts, faces, mat, bd.rig, weights, bd.body)
+    vg = o.vertex_groups.new(name="collide")
+    for k in range(NZ + 1):
+        for j in range(NA):
+            a = -math.pi + 2 * math.pi * j / NA
+            fr_ = min(1.0, max(0.0, -math.sin(a) * 1.6 + 0.1))
+            vg.add([k * NA + j], min(1.0, max(0.0, (k - 3) / 4.0)) * fr_, "REPLACE")
+    # waistband: smooth tube without pleats sitting on the top edge
+    bv, bf, bw = [], [], []
+    for k, (z, dr) in enumerate(((waist + W(0.012), 0.004), (waist - W(0.022), 0.008))):
+        for j in range(NA):
+            a = -math.pi + 2 * math.pi * j / NA
+            rr = R[0, j] + W(0.010) + W(dr)
+            bv.append((rr * math.cos(a), cy + rr * math.sin(a), z)); bw.append({"root": 1.0})
+    for j in range(NA):
+        bf.append([j, (j + 1) % NA, (j + 1) % NA + NA, j + NA])
+    wb = _make_obj("Waistband", bv, bf, mat, bd.rig, bw, bd.body)
+    m1 = wb.modifiers.new("Solid", "SOLIDIFY"); m1.thickness = 0.005; m1.offset = 1.0
+    m2 = wb.modifiers.new("Sub", "SUBSURF"); m2.levels = 1; m2.render_levels = 2
+    o["waistband"] = wb.name
+    # collision-like correction: keep the (deformed) skirt outside the (deformed) legs
+    sw = o.modifiers.new("KeepOut", "SHRINKWRAP"); sw.target = bd.body
+    sw.wrap_method = "NEAREST_SURFACEPOINT"; sw.wrap_mode = "OUTSIDE"; sw.offset = 0.018; sw.vertex_group = "collide"
+    sm = o.modifiers.new("Relax", "SMOOTH"); sm.factor = 0.5; sm.iterations = 3
+    so = o.modifiers.new("Solid", "SOLIDIFY"); so.thickness = 0.004; so.offset = 1.0
+    sb = o.modifiers.new("Sub", "SUBSURF"); sb.levels = 1; sb.render_levels = 2
+    o.modifiers.move(len(o.modifiers) - 1, 1)
+    return o
+
+
+def sneakers(bd):
+    """lofted sneaker per foot: cross-sections sampled from the foot mesh along its length (no toe lobes)."""
+    W = bd.W
+    up = fabric("SneakerLeather", (238, 236, 230), rough=0.45, sheen=0.05, scale=500, bump=0.1, weave=False)
+    solem = fabric("SneakerSole", (226, 222, 208), rough=0.65, sheen=0.0, scale=200, bump=0.05, weave=False)
+    out = {}
+    co = bd.co
+    for side in ("L", "R"):
+        idx = [i for i in range(len(co)) if bd.is_body[i] and co[i][2] < W(0.11) and bd.wsum(i, ("foot." + side, "toe")) + bd.wsum(i, ("lowerleg02." + side,)) > 0.5
+               and (co[i][0] > 0) == (side == "L")]
+        P = co[idx]
+        y0, y1 = P[:, 1].min() - W(0.012), P[:, 1].max() + W(0.012)   # toe (-y) .. heel (+y)
+        NS, NA = 28, 28
+        verts, faces, wts = [], [], []
+        from mathutils.kdtree import KDTree
+        kd = KDTree(len(idx))
+        for k, i in enumerate(idx): kd.insert(co[i], k)
+        kd.balance()
+        prm = []
+        for k in range(NS + 1):
+            y = y0 + (y1 - y0) * k / NS
+            band = np.abs(P[:, 1] - y) < W(0.015)
+            Q = P[band] if band.sum() > 3 else P[np.argsort(np.abs(P[:, 1] - y))[:8]]
+            prm.append(((Q[:, 0].min() + Q[:, 0].max()) / 2, (Q[:, 0].max() - Q[:, 0].min()) / 2 + W(0.009), Q[:, 2].max() + W(0.010)))
+        prm = np.array(prm)
+        from scipy.ndimage import uniform_filter1d
+        prm = uniform_filter1d(prm, 7, axis=0, mode="nearest")
+        for k in range(NS + 1):
+            t = k / NS
+            y = y0 + (y1 - y0) * t
+            xc, hw, top = prm[k]
+            # sneaker profile: low toe box, collar height at heel, rounded ends
+            prof_top = min(top, W(0.045) + W(0.040) * t ** 1.2) if t < 0.85 else min(top, W(0.085))
+            prof_top = max(prof_top, W(0.035))
+            endr = math.sin(math.pi * min(1.0, t * 6, (1 - t) * 6) / 2) ** 0.5
+            hw *= 0.35 + 0.65 * endr
+            ht = prof_top * (0.55 + 0.45 * endr)
+            for j in range(NA):
+                a = 2 * math.pi * j / NA
+                cx, cz = math.cos(a), math.sin(a)
+                # superellipse cross-section sitting on z=0
+                ex = math.copysign(abs(cx) ** 0.55, cx); ez = math.copysign(abs(cz) ** 0.7, cz)
+                z = ht / 2 + ez * ht / 2
+                verts.append((xc + ex * hw, y, max(W(-0.0), z)))
+                _, nk, _ = kd.find(verts[-1])
+                wts.append(bd.w[idx[nk]])
+        for k in range(NS):
+            for j in range(NA):
+                a0 = k * NA + j; a1 = k * NA + (j + 1) % NA
+                faces.append([a0, a1, a1 + NA, a0 + NA])
+        faces.append(list(range(NA))[::-1]); faces.append([NS * NA + j for j in range(NA)])
+        o = _make_obj("Sneaker_" + side, verts, faces, up, bd.rig, wts, bd.body)
+        sb = o.modifiers.new("Sub", "SUBSURF"); sb.levels = 1; sb.render_levels = 2
+        o.modifiers.move(len(o.modifiers) - 1, 0)
+        # sole slab: lower 1.6 cm ring scaled out slightly
+        sv = [(x + (x - (verts[i][0] if False else x)) * 0, y, z) for i, (x, y, z) in enumerate(verts)]
+        sverts = [(x, y, min(z, W(0.016))) for (x, y, z) in verts]
+        so = _make_obj("SneakerSole_" + side, sverts, faces, solem, bd.rig, wts, bd.body)
+        dsp = so.modifiers.new("Push", "DISPLACE"); dsp.strength = W(0.003); dsp.mid_level = 0.0
+        so.modifiers.move(len(so.modifiers) - 1, 0)
+        sb = so.modifiers.new("Sub", "SUBSURF"); sb.levels = 1; sb.render_levels = 2
+        so.modifiers.move(len(so.modifiers) - 1, 0)
+        out["sneaker_" + side] = o; out["sole_" + side] = so
+    return out
