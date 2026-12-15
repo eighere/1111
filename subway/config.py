@@ -40,7 +40,7 @@ CAM_Z = 1.30
 FSTOP = 2.8
 
 # Light (fluorescent ~ 4300K, photo is neutral-cool)
-LIGHT_K = 4300
+LIGHT_K = 4800
 
 RES_FINAL = (1280, 720)
 SAMPLES_FINAL = 16

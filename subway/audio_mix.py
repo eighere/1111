@@ -63,7 +63,7 @@ def synth():
 def mux():
     cmd = ["ffmpeg", "-y", "-loglevel", "error", "-framerate", str(C.FPS), "-start_number", str(C.FRAME_START),
            "-i", os.path.join(C.FRAMES_DIR, "f%04d.png"), "-i", C.SFX_WAV,
-           "-c:v", "libx264", "-preset", "slow", "-crf", "17", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+           "-vf", "lenscorrection=k1=-0.02:k2=0,vignette=angle=0.35,noise=alls=4:allf=t+u", "-c:v", "libx264", "-preset", "slow", "-crf", "17", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
            "-c:a", "aac", "-b:a", "192k", "-t", f"{C.DURATION:.3f}", C.OUTPUT]
     subprocess.run(cmd, check=True)
     print("wrote", C.OUTPUT)

@@ -55,6 +55,10 @@ def main():
     cols = np.where((alpha[top:hem] > 0.5).any(0))[0]
     x0, x1 = max(cols[0] - 8, 0), min(cols[-1] + 8, alpha.shape[1])
     out = np.dstack([rgb, alpha * 255])[top:hem, x0:x1]
+    # remove thigh sliver below the hem: fade alpha over the last 8 rows, then soften photo sharpness (0.6 px)
+    fade = np.linspace(1, 0, 8)[:, None]
+    out[-8:, :, 3] *= fade
+    out[..., :3] = cv2.GaussianBlur(out[..., :3], (0, 0), 0.6)
     # soft fade on bottom 3 rows so the hem edge isn't a hard cut
     Image.fromarray(out.clip(0, 255).astype(np.uint8), "RGBA").save(C.CUTOUT)
     # skin colour sample from thighs (below hem in original)

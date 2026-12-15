@@ -5,6 +5,7 @@ import bpy
 from mathutils import Vector, Matrix
 import config as C
 
+HANDLE_PIVOTS = []
 DOORS = [-7.2, -2.4, 2.4, 7.2]   # door centre Y on both sides
 DOOR_W = 1.30
 DOOR_H = 1.86
@@ -95,7 +96,6 @@ def build_car(M, scene):
     L = C.CAR_LEN
     # floor + aisle tone strip + door thresholds
     box("Floor", (0, 0, -0.02), (2 * HW, L, 0.04), M["floor"], col)
-    box("AisleStrip", (0, 0, 0.0005), (0.06, L - 0.4, 0.002), M["floor_strip"], col)
     for d in DOORS:
         for sx in (-1, 1):
             box(f"Threshold_{sx}_{d}", (sx * (HW - 0.18), d, 0.003), (0.36, DOOR_W, 0.006), M["led_amber" if False else "floor_strip"], col)
@@ -175,22 +175,48 @@ def build_car(M, scene):
             nh = max(2, int(ln / 0.34))
             for k in range(nh):
                 yy = a + (k + 0.5) * ln / nh
-                box(f"Strap_{sx}_{bi}_{k}", (rx, yy, 1.76), (0.025, 0.006, 0.19), M["strap"], col, bevel=0.002)
-                torus(f"Handle_{sx}_{bi}_{k}", (rx, yy, 1.62), 0.055, 0.011, M["handle"], col, rot=(0, math.pi / 2, 0))
+                pv = bpy.data.objects.new(f"HPivot_{sx}_{bi}_{k}", None); col.objects.link(pv)
+                pv.location = (rx, yy, 1.86)
+                st = box(f"Strap_{sx}_{bi}_{k}", (0, 0, -0.10), (0.025, 0.006, 0.19), M["strap"], col, bevel=0.002)
+                hd = torus(f"Handle_{sx}_{bi}_{k}", (0, 0, -0.24), 0.055, 0.011, M["handle"], col, rot=(0, math.pi / 2, 0))
+                st.parent = pv; hd.parent = pv
+                HANDLE_PIVOTS.append(pv)
             # bench-end armrest pole
             for yy in (a + 0.04, b - 0.04):
                 cyl(f"ArmPole_{sx}_{bi}_{yy:.2f}", (sx * 1.10, yy, 0.0), (sx * 1.10, yy, 0.86), 0.017, M["steel"], col)
+    # ceiling details: AC grille slots, CCTV domes, speaker grilles
+    for k in range(int((L - 2) / 0.12)):
+        y = Y0 + 1.0 + k * 0.12
+        box(f"ACSlot_{k}", (0, y, C.CEIL_H - 0.046), (0.42, 0.035, 0.004), M["grille"], col)
+    for yy in (-5.0, 0.0, 5.0):
+        ob = bpy.data.objects.new(f"CCTV_{yy}", bpy.data.meshes.new(f"CCTVm_{yy}"))
+        bm = bmesh.new(); bmesh.ops.create_uvsphere(bm, u_segments=24, v_segments=12, radius=0.06)
+        bmesh.ops.delete(bm, geom=[v for v in bm.verts if v.co.z > 0.001], context="VERTS")
+        bm.to_mesh(ob.data); bm.free()
+        for p in ob.data.polygons: p.use_smooth = True
+        ob.data.materials.append(M["cctv"]); ob.location = (0.0, yy + 1.2, C.CEIL_H - 0.045); col.objects.link(ob)
+    for sx in (-1, 1):
+        for d in DOORS:
+            box(f"Speaker_{sx}_{d}", (sx * 0.95, d, C.CEIL_H - 0.08), (0.14, 0.14, 0.01), M["grille"], col, bevel=0.01)
+            # LED destination display above each door
+            box(f"DestLED_{sx}_{d}", (sx * (HW - 0.06), d, C.CEIL_H - 0.20), (0.01, 0.75, 0.09), M["dest_led"], col)
+            # yellow caution stickers on door glass + floor door-zone line
+            for off in (-DOOR_W / 4, DOOR_W / 4):
+                box(f"Sticker_{sx}_{d}_{off:.2f}", (sx * (HW - 0.03), d + off, 0.95), (0.006, 0.16, 0.05), M["sticker_y"], col)
+        # priority-seat emblem above the end benches
+        for yy in (Y0 + 1.0, Y1 - 1.0):
+            box(f"PriSign_{sx}_{yy}", (sx * (HW - 0.04), yy, 1.62), (0.006, 0.36, 0.12), M["sticker_p"], col, bevel=0.003)
     # outside tunnel walls + moving lamps (car moving)
     tcol = bpy.data.collections.new("Tunnel")
     scene.collection.children.link(tcol)
     for sx in (-1, 1):
-        box(f"TunnelWall_{sx}", (sx * (HW + 1.2), 0, 1.5), (0.1, 140, 4.0), M["tunnel"], tcol)
+        box(f"TunnelWall_{sx}", (sx * (HW + 0.95), 0, 1.5), (0.1, 140, 4.0), M["tunnel"], tcol)
     lamps = bpy.data.objects.new("TunnelLamps", None)
     tcol.objects.link(lamps)
     for sx in (-1, 1):
         for k in range(36):
             y = -100 + k * 4.0
-            lo = box(f"Lamp_{sx}_{k}", (sx * (HW + 1.13), y, 1.35), (0.04, 0.9, 0.05), M["tunnel_lamp"], tcol)
+            lo = box(f"Lamp_{sx}_{k}", (sx * (HW + 0.88), y, 1.35), (0.04, 1.6, 0.06), M["tunnel_lamp"], tcol)
             lo.parent = lamps
     # car runs toward +Y visually: lamps stream backwards (−Y relative)  ~16 m/s
     lamps.location = (0, 20, 0)
@@ -198,6 +224,14 @@ def build_car(M, scene):
     lamps.location = (0, 20 - 16 * C.DURATION, 0)
     lamps.keyframe_insert("location", index=1, frame=C.FRAME_END)
     _linear(lamps)
+    # strap handles swing like pendulums with the car's motion (+/-4 deg, ~0.7 Hz, per-handle phase)
+    for i, pv in enumerate(HANDLE_PIVOTS):
+        ph = (i * 0.37) % (2 * math.pi)
+        for f in range(C.FRAME_START, C.FRAME_END + 1, 3):
+            t = (f - C.FRAME_START) / C.FPS
+            pv.rotation_euler = (math.radians(4.0) * math.sin(2 * math.pi * 0.7 * t + ph) + math.radians(1.5),
+                                 math.radians(1.2) * math.sin(2 * math.pi * 1.1 * t + ph * 1.7), 0)
+            pv.keyframe_insert("rotation_euler", frame=f)
     return col
 
 
