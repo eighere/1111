@@ -90,6 +90,41 @@ def bench_spans():
     return spans  # first/last are short priority benches
 
 
+_IMG = {}
+
+
+def img_mat(fname, sx, emit=0.0, rough=0.3, axis="Y"):
+    """image-textured panel material using Generated coords (u along the panel's long axis, v up);
+    mirrored per wall side so text reads correctly from inside the car."""
+    key = (fname, sx, axis)
+    if key in _IMG:
+        return _IMG[key]
+    import os
+    path = os.path.join(C.BUILD, "tex", fname)
+    m = bpy.data.materials.new(f"IMG_{fname}_{sx}"); m.use_nodes = True
+    nt = m.node_tree; b = nt.nodes["Principled BSDF"]
+    tc = nt.nodes.new("ShaderNodeTexCoord"); sp = nt.nodes.new("ShaderNodeSeparateXYZ")
+    nt.links.new(tc.outputs["Generated"], sp.inputs[0])
+    u = nt.nodes.new("ShaderNodeMath")
+    src = sp.outputs["Y" if axis == "Y" else "X"]
+    if sx > 0:
+        u.operation = "SUBTRACT"; u.inputs[0].default_value = 1.0; nt.links.new(src, u.inputs[1])
+    else:
+        u.operation = "ADD"; u.inputs[1].default_value = 0.0; nt.links.new(src, u.inputs[0])
+    cmb = nt.nodes.new("ShaderNodeCombineXYZ")
+    nt.links.new(u.outputs[0], cmb.inputs[0]); nt.links.new(sp.outputs["Z"], cmb.inputs[1])
+    tx = nt.nodes.new("ShaderNodeTexImage"); tx.image = bpy.data.images.load(path, check_existing=True)
+    tx.extension = "EXTEND"
+    nt.links.new(cmb.outputs[0], tx.inputs["Vector"])
+    nt.links.new(tx.outputs["Color"], b.inputs["Base Color"])
+    b.inputs["Roughness"].default_value = rough
+    b.inputs["Coat Weight"].default_value = 0.4; b.inputs["Coat Roughness"].default_value = 0.08
+    if emit:
+        nt.links.new(tx.outputs["Color"], b.inputs["Emission Color"]); b.inputs["Emission Strength"].default_value = emit
+    _IMG[key] = m
+    return m
+
+
 def build_car(M, scene):
     col = bpy.data.collections.new("SubwayCar")
     scene.collection.children.link(col)
@@ -135,7 +170,7 @@ def build_car(M, scene):
             for k in range(nad):
                 yy = a + (k + 0.5) * ln / nad
                 box(f"Ad_{sx}_{i}_{k}", (x - sx * 0.035, yy, 1.86), (0.01, ln / nad - 0.12, 0.30),
-                    M["ad" if (k + i) % 2 else "ad2"], col, bevel=0.003)
+                    img_mat(f"ad_{(k * 3 + i + (sx > 0) * 2) % 6}.png", sx, emit=0.6), col, bevel=0.003)
         for d in DOORS:
             # door leaves: stainless with tall glass window
             for k, off in enumerate((-DOOR_W / 4, DOOR_W / 4)):
@@ -143,7 +178,7 @@ def build_car(M, scene):
                 box(f"DoorGlass_{sx}_{d}_{k}", (x, d + off, 1.25), (0.05, DOOR_W / 2 - 0.2, 0.9), M["glass"], col)
                 box(f"DoorRubber_{sx}_{d}_{k}", (x, d, DOOR_H / 2), (0.05, 0.02, DOOR_H), M["rubber"], col)
             box(f"DoorHeader_{sx}_{d}", (x, d, (DOOR_H + C.CEIL_H) / 2), (0.06, DOOR_W, C.CEIL_H - DOOR_H), M["wall"], col)
-            box(f"RouteMap_{sx}_{d}", (x - sx * 0.04, d, 1.98), (0.01, 0.9, 0.12), M["routemap"], col)
+            box(f"RouteMap_{sx}_{d}", (x - sx * 0.04, d, 1.98), (0.01, 0.9, 0.12), img_mat("routemap.png", sx, emit=0.4), col)
             # door-side partition with glass windscreen and vertical pole
             for sy in (-1, 1):
                 py = d + sy * (DOOR_W / 2 + 0.10)
@@ -199,13 +234,13 @@ def build_car(M, scene):
         for d in DOORS:
             box(f"Speaker_{sx}_{d}", (sx * 0.95, d, C.CEIL_H - 0.08), (0.14, 0.14, 0.01), M["grille"], col, bevel=0.01)
             # LED destination display above each door
-            box(f"DestLED_{sx}_{d}", (sx * (HW - 0.06), d, C.CEIL_H - 0.20), (0.01, 0.75, 0.09), M["dest_led"], col)
+            box(f"DestLED_{sx}_{d}", (sx * (HW - 0.06), d, C.CEIL_H - 0.20), (0.01, 0.75, 0.09), img_mat("dest_led.png", sx, emit=4.0, rough=0.2), col)
             # yellow caution stickers on door glass + floor door-zone line
             for off in (-DOOR_W / 4, DOOR_W / 4):
                 box(f"Sticker_{sx}_{d}_{off:.2f}", (sx * (HW - 0.03), d + off, 0.95), (0.006, 0.16, 0.05), M["sticker_y"], col)
         # priority-seat emblem above the end benches
         for yy in (Y0 + 1.0, Y1 - 1.0):
-            box(f"PriSign_{sx}_{yy}", (sx * (HW - 0.04), yy, 1.62), (0.006, 0.36, 0.12), M["sticker_p"], col, bevel=0.003)
+            box(f"PriSign_{sx}_{yy}", (sx * (HW - 0.04), yy, 1.62), (0.006, 0.36, 0.12), img_mat("sticker_p.png", sx), col, bevel=0.003)
     # outside tunnel walls + moving lamps (car moving)
     tcol = bpy.data.collections.new("Tunnel")
     scene.collection.children.link(tcol)

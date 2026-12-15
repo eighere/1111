@@ -22,6 +22,7 @@ if __name__ == "__main__":
         run(PY_MP, "face_landmarks.py", B("head_front.png"), B("render_lm.json"))
     if not os.path.exists(B("photo_lm.json")):
         run(PY_MP, "face_landmarks.py", os.path.join("assets", "subject.jpg"), B("photo_lm.json"))
+    run(PY, "make_textures.py")
     run(PY, "animate_render.py", "--qa")
     run(PY, "qa_sheet.py")
     if not skip_render:
