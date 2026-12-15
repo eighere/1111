@@ -152,7 +152,7 @@ def build_hair(scene, body, rig, colliders, n_strands=22000, n_bangs=1300, seed=
                 out_.append(q.lerp(tip + (g[-1] - tip) * 0.25, w))
             strands.append((out_, -1, 0.0, 0.0))
     # waves + clumping, resample to fixed point count
-    NP = 24
+    NP = 40
     out = []
     centers = {}
     for pts, cl, _, _p in strands:
@@ -183,9 +183,9 @@ def build_hair(scene, body, rig, colliders, n_strands=22000, n_bangs=1300, seed=
                 R[k] += perp * amp * math.sin(ts[k] / 0.15 * 2 * math.pi + clump_phase[cl])
                 R[k] += rad * 0.008 * amp / 0.024 * math.cos(ts[k] / 0.15 * 2 * math.pi + clump_phase[cl])
         tt_ = np.linspace(0, 1, NP)[:, None]
-        jit = np.cumsum(np.random.normal(0, 0.0016, (NP, 3)), 0) * tt_
+        jit = np.cumsum(np.random.normal(0, 0.00124, (NP, 3)), 0) * tt_
         if np.random.rand() < 0.008 and cl >= 0 and (Vector(R[0]) - c).dot(fwd) < -0.02:   # flyaway (none at the face)
-            jit += np.cumsum(np.random.normal(0, 0.0025, (NP, 3)), 0) * tt_ ** 2
+            jit += np.cumsum(np.random.normal(0, 0.0019, (NP, 3)), 0) * tt_ ** 2
         R = R + jit
         st = [None]
         for k in range(1, NP):
