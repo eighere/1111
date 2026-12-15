@@ -106,7 +106,7 @@ def build_hair(scene, body, rig, colliders, n_strands=22000, n_bangs=1300, seed=
         pw = max(0.0, min(1.0, (fw + 0.05) / 0.07))
         tang = (-up * 0.8 + side * part * (0.55 if u > 0.06 else 0.15) * pw - fwd * (0.15 + 0.5 * (1 - pw) * (u > 0.02)))
         tang = (tang - n * tang.dot(n)).normalized()
-        margin = 0.0025 + 0.006 * rnd.random() ** 2
+        margin = 0.0018 + 0.0035 * rnd.random() ** 2
         length = (0.40 if fw > -0.02 else 0.50) * (0.9 + 0.2 * rnd.random())
         front_bias = 1.0 if (fw > -0.035 and abs(s) > 0.03) else 0.0
         pts = [p + n * 0.001]
@@ -198,8 +198,9 @@ def build_hair(scene, body, rig, colliders, n_strands=22000, n_bangs=1300, seed=
     pos = np.concatenate(out).astype(np.float32)
     cv.attributes["position"].data.foreach_set("vector", pos.ravel())
     rad = cv.attributes.get("radius") or cv.attributes.new("radius", "FLOAT", "POINT")
-    r1 = np.linspace(0.00009, 0.000025, NP)
-    rad.data.foreach_set("value", np.tile(r1, len(out)).astype(np.float32))
+    r1 = np.linspace(0.00009, 0.000025, NP); rb = np.linspace(0.00015, 0.00005, NP)
+    is_bang = [cl < 0 for _, cl, _, _ in strands]
+    rad.data.foreach_set("value", np.concatenate([rb if bg else r1 for bg in is_bang]).astype(np.float32))
     cv.materials.append(hair_material())
     ob = bpy.data.objects.new("Hair", cv); scene.collection.objects.link(ob)
     # rigid follow of the head bone
