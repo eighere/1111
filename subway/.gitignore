@@ -1,0 +1,5 @@
+.venv/
+.venv_prep/
+build/frames/
+build/qa/
+build/*.log
