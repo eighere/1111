@@ -32,7 +32,7 @@ const camera = new THREE.PerspectiveCamera(35, W / H, 0.05, 200);
 
 const loader = new THREE.TextureLoader();
 const loadTex = async (url) => { const t = await loader.loadAsync(url); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t; };
-const [texSmile, texPortrait, texFace] = await Promise.all(['smile.png', 'portrait.png', 'face.jpg'].map(n => loadTex(`assets/${n}`)));
+const [texSmile, texPortrait, texFace] = await Promise.all(['smile.png', 'portrait.png', 'face_tex.jpg'].map(n => loadTex(`assets/${n}`)));
 
 function canvasTex(w, h, draw, srgb = true) {
   const cv = document.createElement('canvas'); cv.width = w; cv.height = h; draw(cv.getContext('2d'), w, h);
@@ -163,7 +163,8 @@ scene.add(new THREE.Points(pGeo, pMat));
 // ---------- 캐릭터 + 조명 ----------
 renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture; scene.environmentIntensity = 0.22;
-const ch = buildCharacter({ face: texFace }); scene.add(ch.group);
+const headData = await (await fetch('assets/head.json')).json();
+const ch = buildCharacter({ face: texFace, head: headData }); scene.add(ch.group);
 const hemi = new THREE.HemisphereLight(0x8890b0, 0x201418, 0.5); scene.add(hemi);
 const keyL = new THREE.SpotLight(0xfff2e6, 120, 0, 0.32, 0.7, 2); keyL.position.set(1.8, 7.0, 6.5); keyL.castShadow = true;
 keyL.shadow.mapSize.set(2048, 2048); keyL.shadow.bias = -0.0004; keyL.shadow.camera.near = 2; keyL.shadow.camera.far = 20; scene.add(keyL, keyL.target);

@@ -1,6 +1,7 @@
 // 코드로 모델링한 아이돌 캐릭터: 스키닝된 몸 + 의상 + 머리카락 + 사진 얼굴 + 뼈대/IK + 2차 모션(머리카락, 스커트)
 // 바인드 포즈: +Z를 바라보고 서 있으며 팔은 A 포즈. 모든 뼈의 바인드 월드 회전은 단위 회전이다.
 import * as THREE from 'three';
+import { buildHead, buildHands, buildHair, skinify, poreNormalMap } from './parts.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const sstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -169,8 +170,8 @@ export function buildCharacter(textures) {
   [topTex, sleeveTex, legTex].forEach(t => { t.flipY = false; });
 
   const M = {
-    skin: new THREE.MeshStandardMaterial({ color: SKIN, roughness: 0.62, metalness: 0 }),
-    leg: new THREE.MeshStandardMaterial({ map: legTex, roughness: 0.62 }),
+    skin: skinify(new THREE.MeshStandardMaterial({ color: SKIN, roughness: 0.55, metalness: 0, normalMap: poreNormalMap(), normalScale: new THREE.Vector2(0.08, 0.08) }), 0.1),
+    leg: skinify(new THREE.MeshStandardMaterial({ map: legTex, roughness: 0.55 }), 0.1),
     top: new THREE.MeshStandardMaterial({ map: topTex, roughness: 0.85 }),
     sleeve: new THREE.MeshStandardMaterial({ map: sleeveTex, roughness: 0.85 }),
     skirt: new THREE.MeshStandardMaterial({ color: 0x121215, roughness: 0.8, side: THREE.DoubleSide }),
@@ -228,20 +229,9 @@ export function buildCharacter(textures) {
   // bind 시 루트를 기준으로: 메시는 group 원점에 있고, 뼈 바인드 역행렬은 현재 월드 행렬에서 계산된다
   skeleton.calculateInverses();
 
-  // ---- 손 (손목 뼈에 강체로) ----
-  for (const k of ['L', 'R']) {
-    const s = k === 'L' ? 1 : -1; const hand = new THREE.Group();
-    const palm = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.085, 0.075, 2, 2, 2), M.leather.clone()); palm.material.color.set(0x151517); palm.material.roughness = 0.9;
-    palm.position.set(0, -0.06, 0.004); hand.add(palm);
-    for (let i = 0; i < 4; i++) {
-      const f = new THREE.Mesh(new THREE.CapsuleGeometry(0.0078, 0.055 - Math.abs(i - 1.5) * 0.008, 4, 8), M.skin);
-      f.position.set(-0.004 * s, -0.125 + Math.abs(i - 1.5) * 0.004, 0.028 - i * 0.019); f.rotation.x = 0; f.rotation.z = 0.25 * s; hand.add(f);
-    }
-    const th = new THREE.Mesh(new THREE.CapsuleGeometry(0.009, 0.04, 4, 8), M.skin); th.position.set(-0.016 * s, -0.07, 0.04); th.rotation.set(0.6, 0, 0.4 * s); hand.add(th);
-    hand.rotation.z = ARM_ANG * s; hand.scale.setScalar(1.15); // 바인드 팔 방향에 맞춘다
-    hand.traverse(o => { if (o.isMesh) o.castShadow = true; });
-    bones['wrist' + k].add(hand);
-  }
+  // ---- 손 (손목 뼈에 강체로): 마디 손가락 + 손톱 + 핑거리스 장갑 ----
+  const gloveMat = new THREE.MeshStandardMaterial({ color: 0x17171a, roughness: 0.92 });
+  buildHands(bones, M.skin, gloveMat, ARM_ANG);
 
   // ---- 부츠 ----
   for (const k of ['L', 'R']) {
@@ -266,88 +256,14 @@ export function buildCharacter(textures) {
     lacesShaft.position.copy(shaft.position).add(V(0, 0, 0.056)); bones['knee' + k].add(lacesShaft);
   }
 
-  // ---- 머리 ----
-  const headCenter = V(0, 0.085, 0.012); // head 뼈 기준
-  const headGeo = new THREE.SphereGeometry(1, 64, 48);
-  { const p = headGeo.attributes.position, uv = headGeo.attributes.uv; const v = new THREE.Vector3();
-    for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i);
-      const low = sstep(0.0, -1.0, v.y);
-      let x = v.x * 0.074 * (1 - 0.42 * Math.pow(low, 1.4)), y = v.y * (v.y > 0 ? 0.108 : 0.106), z = v.z * 0.088 * (1 - 0.15 * Math.pow(low, 2));
-      if (v.z > 0) z *= 0.94; z += 0.012 * low * Math.max(0, v.z);
-      p.setXYZ(i, x, y, z);
-      // 얼굴 평면 투영 UV: 크롭 폭 0.155m, 눈 높이 +0.01, 크롭 위쪽 +0.0427
-      if (v.z > -0.1) uv.setXY(i, 0.5 + x / 0.155, 1 - (0.0427 - y) / 0.155); else uv.setXY(i, 0.02, 0.98);
-    }
-    headGeo.computeVertexNormals(); }
-  textures.face.flipY = true;
-  const head = new THREE.Mesh(headGeo, new THREE.MeshStandardMaterial({ map: textures.face, roughness: 0.6, emissiveMap: textures.face, emissive: 0xffffff, emissiveIntensity: 0.22 }));
-  head.position.copy(headCenter); head.castShadow = true; bones.head.add(head);
-  for (const s of [1, -1]) {
-    const ear = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), M.skin); ear.scale.set(0.012, 0.028, 0.02); ear.position.set(0.072 * s, 0.0, -0.005); head.add(ear);
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.009, 0.0015, 8, 20), M.metal); ring.position.set(0.075 * s, -0.03, 0.0); ring.rotation.y = Math.PI / 2; head.add(ring);
-  }
-
-  // ---- 머리카락: 두피 캡 + 두개골을 따라 내려와 떨어지는 가닥 리본 (머리 뼈 기준) ----
-  const strandTex = canvasTex(128, 256, (c, w, h) => {
-    c.clearRect(0, 0, w, h);
-    for (let i = 0; i < 70; i++) { const x = 3 + Math.random() * (w - 6), len = h * (0.8 + Math.random() * 0.2);
-      const l = 30 + Math.random() * 40; c.strokeStyle = `rgb(${l + 8},${l * 0.68},${l * 0.52})`; c.lineWidth = 1.5 + Math.random() * 3;
-      c.beginPath(); c.moveTo(x, 0); c.bezierCurveTo(x + 4, h * 0.3, x - 4, h * 0.6, x + (Math.random() - 0.5) * 8, len); c.stroke(); }
-  });
-  const hairMat = new THREE.MeshStandardMaterial({ map: strandTex, roughness: 0.45, side: THREE.DoubleSide, alphaTest: 0.35 });
-  const capAlpha = canvasTex(256, 128, (c, w, h) => { c.fillStyle = '#fff'; c.fillRect(0, 0, w, h);
-    const g = c.createLinearGradient(0, h * 0.24, 0, h * 0.34); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, '#000');
-    c.fillStyle = g; c.fillRect(w * 0.1, 0, w * 0.3, h); }, { linear: true });
-  const capGeo = new THREE.SphereGeometry(1, 48, 32, 0, Math.PI * 2, 0, Math.PI * 0.66);
-  { const p = capGeo.attributes.position; const v = new THREE.Vector3();
-    for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i); p.setXYZ(i, v.x * 0.079, v.y * 0.113 + 0.004, v.z * 0.093 - 0.003); }
-    capGeo.computeVertexNormals(); }
-  const cap = new THREE.Mesh(capGeo, new THREE.MeshStandardMaterial({ color: 0x2a1b14, roughness: 0.6, alphaMap: capAlpha, alphaTest: 0.5, side: THREE.DoubleSide }));
-  cap.position.copy(headCenter); bones.head.add(cap);
-  // 두개골 셸 위의 점 (방위 th: 0=정면, +는 왼쪽 / 위도 lat)
-  const SH = { rx: 0.083, ry: 0.117, rz: 0.097, cy: 0.004, cz: -0.003 };
-  const shell = (th, lat, k = 1) => V(Math.sin(th) * Math.cos(lat) * SH.rx * k, Math.sin(lat) * SH.ry * k + SH.cy, Math.cos(th) * Math.cos(lat) * SH.rz * k + SH.cz);
-  const strands = [];
-  const rnd = (() => { let s = 7; return () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; }; })();
-  function addHair(th, layer) {
-    const front = Math.abs(Math.atan2(Math.sin(th), Math.cos(th)));
-    const k = 1.03 + layer * 0.03;
-    const latEnd = front > 2.2 ? -0.55 : front > 1.3 ? -0.15 : -0.05; // 뒤는 목덜미까지, 옆은 귀 위까지 두개골을 따른다
-    const yEnd = -0.128 - 0.01 * rnd() + (front < 1.3 ? 0.01 : 0); // 턱선 길이 단발
-    const pts = []; const n = 14;
-    const lat0 = 1.25 - 0.15 * rnd();
-    const nA = 8;
-    for (let i = 0; i <= nA; i++) pts.push(shell(th, lat0 + (latEnd - lat0) * (i / nA), k));
-    const pA = pts[pts.length - 1]; const out = V(Math.sin(th), 0, Math.cos(th) * 1.1).normalize();
-    for (let i = 1; i <= n - nA; i++) { const f = i / (n - nA);
-      const q = pA.clone(); q.y = pA.y + (yEnd - pA.y) * f; q.addScaledVector(out, 0.008 * Math.sin(f * Math.PI) + 0.022 * Math.pow(f, 3)); pts.push(q); }
-    strands.push({ pts, th, width: 0.03 + 0.012 * rnd(), w0: 0.55, bang: false });
-  }
-  function addBang(th) {
-    const pts = []; const lat0 = 1.2, lat1 = 0.29 + 0.05 * rnd();
-    for (let i = 0; i <= 10; i++) { const f = i / 10; const lat = lat0 + (lat1 - lat0) * f; pts.push(shell(th, lat, 1.06 + 0.04 * Math.pow(f, 2))); }
-    const last = pts[pts.length - 1]; last.addScaledVector(V(Math.sin(th), 0, Math.cos(th)), 0.004);
-    strands.push({ pts, th, width: 0.02 + 0.008 * rnd(), w0: 0.6, bang: true });
-  }
-  for (let layer = 0; layer < 2; layer++) for (let i = 0; i < 80; i++) { const th = 0.95 + (2 * Math.PI - 1.9) * (i + 0.5 * layer) / 80 + (rnd() - 0.5) * 0.04; addHair(th, layer); }
-  for (const sg of [1, -1]) for (let i = 0; i < 7; i++) addHair(sg * (0.72 + i * 0.035), 1); // 얼굴 옆선
-  for (let i = 0; i < 30; i++) addBang(-0.7 + 1.4 * i / 29 + (rnd() - 0.5) * 0.03);
-  const hb = new Builder(); const hairFArr = [];
-  for (const st of strands) {
-    const n = st.pts.length;
-    for (let i = 0; i < n; i++) {
-      const p = st.pts[i]; const tang = V(Math.cos(st.th), 0, -Math.sin(st.th)); const f = i / (n - 1);
-      const w = st.width * (st.w0 + (1 - st.w0) * Math.sin(Math.min(1, f * 2) * Math.PI / 2)) * (1 - 0.4 * Math.pow(f, 3));
-      hb.add(p.clone().addScaledVector(tang, -w / 2), [0, 1 - f]); hb.add(p.clone().addScaledVector(tang, w / 2), [1, 1 - f]);
-      const hf = st.bang ? f * 0.25 : Math.max(0, (f - 0.5) / 0.5); hairFArr.push(hf, hf);
-    }
-    const base = hb.count - n * 2;
-    for (let i = 0; i < n - 1; i++) { const a = base + i * 2; hb.idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
-  }
-  const hairGeo = hb.geometry(false);
-  const hairRest = hairGeo.attributes.position.array.slice();
-  const hairF = new Float32Array(hairFArr);
-  const hair = new THREE.Mesh(hairGeo, hairMat); hair.position.copy(headCenter); hair.castShadow = true; bones.head.add(hair);
+  // ---- 머리: 사진 랜드마크 기반 얼굴 메시 + 두개골 (head 뼈 로컬) ----
+  const headParts = buildHead(textures.head, textures.face, SKIN);
+  bones.head.add(headParts.group);
+  root.updateMatrixWorld(true);
+  // ---- 머리카락: 덩어리 카드 + 시스루 앞머리 + 두피 캡 ----
+  const hairParts = buildHair(textures.head, headParts.mesh);
+  const hair = hairParts.mesh, hairRest = hairParts.rest, hairF = hairParts.F;
+  bones.head.add(hair, hairParts.cap);
 
   // ---- 스커트 (골반 뼈 기준, 주름 + 2차 모션 + 허벅지 충돌) ----
   const SK = { rows: 14, cols: 144, pleats: 24, yTop: 1.035, yHem: 0.775 };
@@ -516,5 +432,5 @@ export function buildCharacter(textures) {
     applyPose(poseFn(t)); deform();
   }
 
-  return { group, bones, update, materials: M, skinned };
+  return { group, bones, update, materials: M, skinned, head: headParts, hair: hairParts };
 }

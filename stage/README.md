@@ -32,3 +32,10 @@ node render.mjs --page dance.html --out dance_noaudio.mp4
 python3 dance_music.py dance_music.wav
 ffmpeg -i dance_noaudio.mp4 -i dance_music.wav -c:v copy -c:a aac -b:a 192k -shortest dance_idol.mp4
 ```
+
+## 얼굴·손·머리카락 재구축 (v2)
+
+- `landmarks.html` — 브라우저(로컬 headless Chromium)에서 MediaPipe Face Landmarker로 `assets/portrait.png`의 478개 랜드마크를 뽑는다 (사진은 외부로 전송되지 않음).
+  모델: `assets/mp/face_landmarker.task` (storage.googleapis.com), 삼각형: `assets/mp/canonical.obj` (google-ai-edge/mediapipe의 canonical_face_model.obj).
+- `build_head.py` — 랜드마크를 정면 자세로 회전 보정해 얼굴 메시(UV = 사진 픽셀)를 만들고, 얼굴 외곽선 36점에서 뒤통수까지 쓸어 두개골을 붙인다(정점 공유로 이음매 없음) → `assets/head.json`, `assets/face_tex.jpg`.
+- `parts.js` — 머리 메시, 마디 손가락·손톱·핑거리스 장갑 손, 덩어리 카드 머리카락 + 시스루 앞머리(이마 표면 레이캐스트) + 두피 캡, 피부 셰이더(랩 라이팅 산란 + 모공 노멀).
