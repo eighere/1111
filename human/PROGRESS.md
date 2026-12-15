@@ -22,6 +22,8 @@
 
 ## State at handoff
 - Face round in progress. Last fixes: lashes correct, sclera white, iris shrunk; darkening iris + warmer skin (render was running).
+- Latest face2.png (800px): eyes read clearly; iris STILL looks grey through the cornea (needs more saturated/darker
+  iris or less cornea reflection/whiteness), rectangular catchlight from the test area light; skin still pale-pink.
 - TODO: tune face shape (cheeks around mouth fuller than wanted, nose a bit broad), lip mask bleed / tone a bit too pink,
   thinner sleeves + elbow/armpit wrinkles, body detail (collarbones, knees), wire face_detail into animate_render, regenerate
   landmarks, then full still set + fresh critic round.
