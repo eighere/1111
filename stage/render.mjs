@@ -10,7 +10,7 @@ import path from 'path';
 
 const args = Object.fromEntries(process.argv.slice(2).reduce((a, v, i, arr) => (v.startsWith('--') ? a.concat([[v.slice(2), arr[i + 1]]]) : a), []));
 const root = path.dirname(new URL(import.meta.url).pathname);
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.png': 'image/png' };
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.png': 'image/png', '.jpg': 'image/jpeg' };
 const server = http.createServer((req, res) => {
   const f = path.join(root, decodeURIComponent(req.url.split('?')[0]));
   fs.readFile(f, (e, d) => { if (e) { res.writeHead(404); res.end(); return; } res.writeHead(200, { 'Content-Type': types[path.extname(f)] || 'application/octet-stream' }); res.end(d); });
@@ -21,7 +21,7 @@ const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--ena
 const page = await browser.newPage({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1 });
 page.on('console', m => { if (m.type() === 'error') console.error('[page]', m.text()); });
 page.on('pageerror', e => console.error('[pageerror]', e.message));
-await page.goto(`http://localhost:${port}/index.html`);
+await page.goto(`http://localhost:${port}/${args.page || 'index.html'}`);
 await page.waitForFunction(() => window.sceneReady === true, null, { timeout: 300000 });
 await page.evaluate(() => document.fonts.ready);
 
@@ -29,7 +29,7 @@ if (args.stills) {
   fs.mkdirSync(path.join(root, 'stills'), { recursive: true });
   for (const t of args.stills.split(',').map(Number)) {
     await page.evaluate(t => window.renderAt(t), t);
-    await page.screenshot({ path: path.join(root, 'stills', `t${String(t).padStart(5, '0')}.png`) });
+    await page.screenshot({ path: path.join(root, 'stills', `${args.prefix || 't'}${String(t).padStart(5, '0')}.png`) });
     console.log('still', t);
   }
 } else {
