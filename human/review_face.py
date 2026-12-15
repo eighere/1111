@@ -31,6 +31,7 @@ def quality(scene, res, spp, thr):
     except Exception as ex:
         print("denoise opts:", ex)
     scene.render.use_motion_blur = False
+    cy.sample_clamp_indirect = 5.0; cy.blur_glossy = 1.0
 
 
 def main(tag):
@@ -46,12 +47,12 @@ def main(tag):
     eye = face + Vector((0, -0.02, 0.0))
     by = face.y + 0.07
     shots = [
-        ("face_front", (face.x, face.y - 0.75, face.z + 0.02), face - Vector((0, 0, 0.02)), 85, (720, 720), 128, 0.01, 2.8, eye),
-        ("face_34", (face.x + 0.50, face.y - 0.55, face.z + 0.03), face - Vector((0, 0, 0.02)), 85, (720, 720), 128, 0.01, 2.8, eye),
-        ("face_side", (face.x + 0.75, face.y + 0.02, face.z + 0.02), face - Vector((0, 0, 0.02)), 85, (720, 720), 128, 0.01, 2.8, eye),
-        ("upper_body", (0.25, by - 1.5, 1.35), (0, by, 1.25), 50, (720, 900), 64, 0.02, 4.0, eye),
-        ("full_front", (0.0, by - 3.6, 1.05), (0, by, 0.86), 45, (600, 900), 48, 0.02, None, None),
-        ("full_side", (-1.42, by, 0.95), (0, by, 0.86), 24, (600, 900), 48, 0.02, None, None),
+        ("face_front", (face.x, face.y - 0.75, face.z + 0.02), face - Vector((0, 0, 0.02)), 85, (720, 720), 256, 0.006, 2.8, eye),
+        ("face_34", (face.x + 0.50, face.y - 0.55, face.z + 0.03), face - Vector((0, 0, 0.02)), 85, (720, 720), 256, 0.006, 2.8, eye),
+        ("face_side", (face.x + 0.75, face.y + 0.02, face.z + 0.02), face - Vector((0, 0, 0.02)), 85, (720, 720), 256, 0.006, 2.8, eye),
+        ("upper_body", (0.25, by - 1.5, 1.35), (0, by, 1.25), 50, (720, 900), 128, 0.01, 4.0, eye),
+        ("full_front", (0.0, by - 3.6, 1.05), (0, by, 0.86), 45, (600, 900), 96, 0.015, None, None),
+        ("full_side", (-1.42, by, 0.95), (0, by, 0.86), 24, (600, 900), 96, 0.015, None, None),
     ]
     for name, loc, tgt, lens, res, spp, thr, fs, foc in shots:
         if only and name not in only.split(","): continue
@@ -63,7 +64,7 @@ def main(tag):
     for f in (1, 60, 120):
         name = f"main_f{f:03d}"
         if only and name not in only.split(","): continue
-        quality(scene, (960, 540), 48, 0.02); scene.frame_set(f)
+        quality(scene, (960, 540), 96, 0.015); scene.frame_set(f)
         scene.render.filepath = os.path.join(out, name + ".png"); bpy.ops.render.render(write_still=True); print("shot", name, flush=True)
     sheets(out)
 

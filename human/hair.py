@@ -37,7 +37,7 @@ def build_hair(scene, body, rig, colliders, n_strands=22000, n_bangs=1700, seed=
         u, fw, s = d.dot(up), d.dot(fwd), d.dot(side)
         if d.length > 0.16:
             continue
-        hairline = -0.075 + 0.135 * max(0.0, min(1.0, (fw + 0.02) / 0.09)) - 0.03 * min(1.0, abs(s) / 0.08) * (fw > 0)
+        hairline = -0.075 + 0.122 * max(0.0, min(1.0, (fw + 0.02) / 0.09)) - 0.03 * min(1.0, abs(s) / 0.08) * (fw > 0)
         if u > hairline and not (abs(s) > 0.068 and u < 0.0 and fw > -0.04):
             scalp.append(fa)
     areas = np.array([f.calc_area() for f in scalp]); cum = np.cumsum(areas) / areas.sum()

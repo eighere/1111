@@ -193,8 +193,8 @@ def makeup_skin(mat):
         return mx.outputs[2]
     col = layer(col, attr("m_nose"), (214, 132, 122), 0.42)
     col = layer(col, attr("m_blush"), (232, 138, 138), 0.45)
-    col = layer(col, attr("m_shadow"), (176, 118, 100), 0.42)
-    col = layer(col, attr("m_liner"), (48, 30, 24), 0.85)
+    col = layer(col, attr("m_shadow"), (196, 140, 120), 0.32)
+    col = layer(col, attr("m_liner"), (56, 36, 28), 0.6)
     col = layer(col, attr("m_lip"), (218, 96, 100), 0.90)
     pw = nt.nodes.new("ShaderNodeMath"); pw.operation = "POWER"; pw.inputs[1].default_value = 3.0
     nt.links.new(attr("m_lip"), pw.inputs[0])
@@ -464,9 +464,11 @@ def build_brows(hd, seed=9):
     for s in ("R", "L"):
         U, _ = _interp_lm(hd, BROW_UP[s], 60); Lo, _ = _interp_lm(hd, BROW_LO[s], 60)
         # Korean straight brow: flatten the arch halfway toward the inner->outer chord, slightly lower the tail
+        rise = 0.004 * hd.res        # outer end slightly HIGHER than the inner end (no sad slope)
         for B_ in (U, Lo):
-            lin = np.linspace(0, 1, len(B_))[:, None] * (B_[-1] - B_[0]) + B_[0]
-            B_[:, 1] = 0.2 * B_[:, 1] + 0.8 * lin[:, 1]
+            y_out = B_[0, 1] - rise
+            lin = B_[0, 1] + np.linspace(0, 1, len(B_)) * (y_out - B_[0, 1])
+            B_[:, 1] = 0.2 * B_[:, 1] + 0.8 * lin
         inner3 = hd.lm3(BROW_UP[s][0])[0]; outer3 = hd.lm3(BROW_UP[s][-1])[0]
         if inner3 is None or outer3 is None: continue
         along = (outer3 - inner3).normalized()
