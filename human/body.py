@@ -1,5 +1,5 @@
 """Rigged female body from MPFB2 (MakeHuman base mesh + 'default' skeleton), skin and eye shaders."""
-import math
+import math, os
 import bpy
 import bmesh
 from mathutils import Vector
@@ -36,7 +36,7 @@ def skin_material():
     bp = nt.nodes.new("ShaderNodeBump"); bp.inputs["Strength"].default_value = 0.12; bp.inputs["Distance"].default_value = 0.0004
     nt.links.new(n1.outputs["Fac"], bp.inputs["Height"]); nt.links.new(bp.outputs["Normal"], b.inputs["Normal"])
     ramp = nt.nodes.new("ShaderNodeValToRGB")
-    ramp.color_ramp.elements[0].color = srgb(222, 180, 160); ramp.color_ramp.elements[1].color = srgb(238, 204, 186)
+    ramp.color_ramp.elements[0].color = srgb(224, 178, 154); ramp.color_ramp.elements[1].color = srgb(240, 202, 178)
     nt.links.new(n2.outputs["Fac"], ramp.inputs["Fac"])
     m["base_color_socket"] = "ramp"
     nt.links.new(ramp.outputs["Color"], b.inputs["Base Color"])
@@ -76,12 +76,57 @@ def _vg_verts(obj, group):
     return [v.index for v in obj.data.vertices if any(g.group == gi and g.weight > 0.5 for g in v.groups)]
 
 
+TDIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vendor", "mpfb", "data", "targets")
+
+# face: soft oval V-line, slim cheekbones, large soft eyes with aegyo-sal, small straight nose, full lips, gentle smile
+FACE_TARGETS = {
+    "head/head-oval": 0.55, "head/head-scale-horiz-decr": 0.12, "head/head-fat-decr": 0.25,
+    "chin/chin-width-decr": 0.55, "chin/chin-triangle": 0.35, "chin/chin-prominent-incr": 0.15,
+    "chin/chin-bones-decr": 0.35, "chin/chin-height-decr": 0.10,
+    "cheek/l-cheek-bones-decr": 0.35, "cheek/r-cheek-bones-decr": 0.35,
+    "cheek/l-cheek-volume-decr": 0.25, "cheek/r-cheek-volume-decr": 0.25,
+    "eyes/l-eye-scale-incr": 0.35, "eyes/r-eye-scale-incr": 0.35,
+    "eyes/l-eye-height2-incr": 0.35, "eyes/r-eye-height2-incr": 0.35,
+    "eyes/l-eye-corner2-down": 0.25, "eyes/r-eye-corner2-down": 0.25,
+    "eyes/l-eye-bag-height-incr": 0.35, "eyes/r-eye-bag-height-incr": 0.35,
+    "eyes/l-eye-bag-incr": 0.25, "eyes/r-eye-bag-incr": 0.25,
+    "eyes/l-eye-eyefold-up": 0.3, "eyes/r-eye-eyefold-up": 0.3,
+    "eyes/l-eye-epicanthus-out": 0.2, "eyes/r-eye-epicanthus-out": 0.2,
+    "nose/nose-scale-horiz-decr": 0.30, "nose/nose-flaring-decr": 0.45, "nose/nose-nostrils-width-decr": 0.35,
+    "nose/nose-point-width-decr": 0.45, "nose/nose-hump-decr": 0.30, "nose/nose-point-up": 0.20,
+    "nose/nose-scale-vert-decr": 0.10, "nose/nose-width1-decr": 0.2,
+    "mouth/mouth-upperlip-volume-incr": 0.35, "mouth/mouth-lowerlip-volume-incr": 0.45,
+    "mouth/mouth-cupidsbow-incr": 0.45, "mouth/mouth-scale-horiz-decr": 0.10, "mouth/mouth-angles-up": 0.45,
+    "expression/units/asian/mouth-corner-puller": 0.28, "expression/units/asian/mouth-elevation": 0.05,
+}
+# body: slim, small waist, natural hip line, slender arms, long straight legs, slim long neck
+BODY_TARGETS = {
+    "torso/measure-waist-circ-decr": 0.55, "torso/measure-hips-circ-incr": 0.12, "hip/hip-waist-up": 0.15,
+    "torso/measure-shoulder-dist-decr": 0.15,
+    "arms/l-upperarm-fat-decr": 0.6, "arms/r-upperarm-fat-decr": 0.6, "arms/l-lowerarm-fat-decr": 0.4, "arms/r-lowerarm-fat-decr": 0.4,
+    "arms/l-upperarm-scale-horiz-decr": 0.15, "arms/r-upperarm-scale-horiz-decr": 0.15,
+    "legs/upperlegs-height-incr": 0.25, "legs/lowerlegs-height-incr": 0.25,
+    "legs/l-upperleg-fat-decr": 0.25, "legs/r-upperleg-fat-decr": 0.25, "legs/l-lowerleg-fat-decr": 0.3, "legs/r-lowerleg-fat-decr": 0.3,
+    "legs/measure-knee-circ-decr": 0.3, "legs/measure-calf-circ-decr": 0.15,
+    "neck/neck-scale-horiz-decr": 0.15, "neck/measure-neck-height-incr": 0.2,
+}
+
+
+def apply_targets(body, table):
+    for rel, w in table.items():
+        p = os.path.join(TDIR, rel + ".target.gz")
+        if not os.path.exists(p):
+            print("missing target", rel); continue
+        TargetService.load_target(body, p, weight=w, name="x_" + rel.replace("/", "_"))
+
+
 def build_body(scene):
     m = TargetService.get_default_macro_info_dict()
-    m.update(gender=0.0, age=0.42, muscle=0.45, weight=0.38, proportions=0.9, height=0.55, cupsize=0.62, firmness=0.6)
+    m.update(gender=0.0, age=0.40, muscle=0.42, weight=0.33, proportions=1.0, height=0.55, cupsize=0.6, firmness=0.65)
     m["race"] = {"african": 0.0, "asian": 0.92, "caucasian": 0.08}
     body = HumanService.create_human(macro_detail_dict=m, scale=0.1)
     body.name = "Body"
+    apply_targets(body, FACE_TARGETS); apply_targets(body, BODY_TARGETS)
     rig = HumanService.add_builtin_rig(body, "default")
     rig.name = "Rig"
     if body.name not in scene.collection.all_objects:
