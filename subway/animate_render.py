@@ -344,7 +344,7 @@ def setup_render(scene, quality):
     cy.transmission_bounces = 2; cy.transparent_max_bounces = 8
     cy.caustics_reflective = False; cy.caustics_refractive = False
     cy.blur_glossy = 1.0
-    scene.render.use_persistent_data = True
+    scene.render.use_persistent_data = False  # True caused black shoes after ~115 frames (state bug)
     scene.render.fps = C.FPS
     scene.frame_start, scene.frame_end = C.FRAME_START, C.FRAME_END
     vs = scene.view_settings
